@@ -1,0 +1,3443 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#1D3557">
+<title>Baraat Run: Dhol Dhamaka</title>
+<style>
+  html,body{margin:0;padding:0;height:100%;background:#1D3557;overflow:hidden;
+    font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    -webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+  #wrap{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;
+    background:radial-gradient(120% 90% at 50% 0%,#274b7a 0%,#1D3557 55%,#14263f 100%)}
+  canvas{display:block;touch-action:none;border-radius:10px;
+    box-shadow:0 18px 60px rgba(0,0,0,.45)}
+</style>
+</head>
+<body>
+<div id="wrap"><canvas id="game" width="540" height="960" aria-label="Baraat Run game"></canvas></div>
+<script>
+"use strict";
+
+/* ===== config.js ===== */
+// Baraat Run — tuning constants. Pure data, no DOM.
+globalThis.BR = globalThis.BR || {};
+(function (BR) {
+  'use strict';
+
+  BR.CONFIG = {
+    // Logical portrait stage (see ARCHITECTURE.md coordinates).
+    W: 540,
+    H: 960,
+    STREET_L: 46,
+    STREET_R: 494,
+    PLAYER_SCREEN_Y: 700,
+    PLAYER_X_MIN: 70,
+    PLAYER_X_MAX: 470,
+    PLAYER_START_X: 270,
+
+    // Auto-run speed (px/s). Ramps SPEED0 -> SPEED_MAX over the run,
+    // with gentle sawtooth rest beats and a brief ease after each venue.
+    SPEED0: 250,
+    SPEED_MAX: 380,
+    SPEED_RAMP_PX: 100000, // ~2000m to reach full speed
+
+    // Mood (0..100) drains per second; venues refill it, chai tops it up.
+    // At 1.3/s a 45-60s venue leg costs ~60-78 mood before join bonuses,
+    // so banking (or a chai) matters but a clean leg never starves you.
+    MOOD_DRAIN: 1.3,
+    JOIN_MOOD: 2,
+    CHAI_MOOD: 35,
+    HIT_MOOD: 5,
+
+    // Venue gate spacing in world px: 45-60s of travel at SPEED0.
+    VENUE_GAP: [11250, 15000],
+
+    // Conga line.
+    DANCER_SPACING: 34,
+    TRAIL_STEP: 6, // record head path every ~6px
+    MULT_CAP: 6, // lineMultiplier cap: 1 + floor(line/5), max x6
+
+    // Forgiving radii (px). Head hitbox is much smaller than the sprite.
+    HEAD_R: 16,
+    FOLLOWER_R: 11,
+    JOIN_R: 46, // dancer joins within this of the head
+    DJ_JOIN_R: 72, // join radius while DJ zone is active
+    MAGNET_R: 138, // join radius while garland magnet is active
+    PICKUP_R: 44,
+    NEAR_BAND: 58, // extra clearance beyond a hit that still counts "WAH!"
+
+    // Steering feel: drag is eased toward targetX, keys steer directly.
+    STEER_SPEED: 450, // px/s at full key steer
+    DRAG_MAX_SPEED: 640, // px/s cap while chasing a drag target
+    DRAG_GAIN: 11, // 1/s proportional gain toward targetX
+    STEER_EASE: 14, // 1/s velocity easing (no snapping, no ice rink)
+
+    // Timers (seconds).
+    INVULN_T: 1.5,
+    MAGNET_T: 8,
+    DJ_T: 6,
+    DJ_SPEED_MULT: 1.15,
+    REVIVE_T: 5,
+    COMBO_WINDOW: 6,
+    TUTORIAL_GRACE_T: 60, // cannot die / mood floored for the first minute
+
+    // Bazaar Pop palette. Chilli is hazard-only, marigold is reward.
+    COLORS: {
+      marigold: '#FFB627',
+      chilli: '#E4572E',
+      cream: '#FFF3D6',
+      teal: '#0E7C7B',
+      indigo: '#1D3557',
+      pink: '#EF476F',
+      green: '#2A9D8F',
+      purple: '#7B2CBF',
+      sky: '#4CC9F0',
+      rose: '#FF8FA3',
+      royal: '#4361EE',
+      ink: '#22223B',
+      street: '#F4E3C1',
+      streetEdge: '#E8CF9F'
+    },
+    // Dancer outfit colours (never chilli — that reads as danger).
+    PALETTE: ['#FFB627', '#0E7C7B', '#EF476F', '#7B2CBF', '#4CC9F0', '#2A9D8F', '#FF8FA3', '#4361EE']
+  };
+})(globalThis.BR);
+if (typeof module !== 'undefined' && module.exports) module.exports = globalThis.BR;
+
+
+/* ===== rng.js ===== */
+// Baraat Run — deterministic seeded RNG (mulberry32). Pure logic, no DOM.
+globalThis.BR = globalThis.BR || {};
+(function (BR) {
+  'use strict';
+
+  // Accept numeric seeds directly; hash string seeds (e.g. a daily date
+  // string like "2026-12-17") so the same day deals the same street.
+  function hashSeed(seed) {
+    if (typeof seed === 'number' && isFinite(seed)) return seed >>> 0;
+    var s = String(seed == null ? 1 : seed);
+    var h = 2166136261 >>> 0; // FNV-1a
+    for (var i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return h >>> 0;
+  }
+
+  BR.createRng = function (seed) {
+    var a = hashSeed(seed);
+    function next() {
+      a |= 0;
+      a = (a + 0x6D2B79F5) | 0;
+      var t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296; // [0, 1)
+    }
+    return {
+      next: next,
+      // Float in [min, max).
+      range: function (min, max) {
+        return min + next() * (max - min);
+      },
+      // Integer in [min, max], both ends inclusive.
+      int: function (min, max) {
+        min = Math.ceil(min);
+        max = Math.floor(max);
+        if (max < min) return min;
+        return min + Math.floor(next() * (max - min + 1));
+      },
+      pick: function (arr) {
+        if (!arr || arr.length === 0) return undefined;
+        return arr[Math.floor(next() * arr.length)];
+      },
+      chance: function (p) {
+        return next() < p;
+      }
+    };
+  };
+})(globalThis.BR);
+if (typeof module !== 'undefined' && module.exports) module.exports = globalThis.BR;
+
+
+/* ===== collide.js ===== */
+// Baraat Run — forgiving collision helpers + recorded-path sampling.
+// Pure logic, no DOM. Hitboxes are deliberately smaller than sprites:
+// clipping a corner should feel like a near miss, not a punishment.
+globalThis.BR = globalThis.BR || {};
+(function (BR) {
+  'use strict';
+
+  BR.circleHit = function (ax, ay, ar, bx, by, br) {
+    var dx = ax - bx;
+    var dy = ay - by;
+    var rr = ar + br;
+    return dx * dx + dy * dy <= rr * rr;
+  };
+
+  // Shrunk circular hitbox for an entity. The cow is the exception:
+  // she is wide, placid, and the line splitting around her is the moment,
+  // so her body blocks honestly (slightly wider than her base radius).
+  BR.entityHitbox = function (e) {
+    if (!e) return { x: 0, y: 0, r: 0 };
+    var r;
+    if (e.type === 'venue') {
+      // Gate spans the whole street; crossing its y banks the line.
+      return { x: typeof e.x === 'number' ? e.x : 270, y: e.y, r: e.r || 240 };
+    }
+    if (e.type === 'obstacle') {
+      if (e.kind === 'cow') {
+        r = Math.max((e.r || 44) * 1.15, (e.w || 0) * 0.46);
+      } else if (e.kind === 'barricade') {
+        // Wide but shallow: circle approx capped so it does not
+        // trigger far above/below the boards.
+        r = Math.min(52, Math.max(20, (e.w || e.r * 2 || 90) * 0.38));
+      } else {
+        // puddle and anything else: well inside the splash art.
+        r = (e.r || 34) * 0.62;
+      }
+    } else if (e.type === 'dancer') {
+      r = (e.r || 18) * 0.85;
+    } else if (e.type === 'pickup') {
+      r = (e.r || 20) * 0.9;
+    } else {
+      r = (e.r || 20) * 0.7;
+    }
+    return { x: e.x, y: e.y, r: r };
+  };
+
+  // Position `distBehind` px behind the head along the recorded path.
+  // Trail is oldest -> newest, entries {x, y, d} with d = cumulative
+  // path distance. Followers sit on the exact path the head took, so
+  // the conga line snakes instead of cutting corners.
+  BR.sampleTrail = function (trail, distBehind) {
+    if (!trail || trail.length === 0) return { x: 0, y: 0 };
+    var head = trail[trail.length - 1];
+    if (!(distBehind > 0) || trail.length === 1) return { x: head.x, y: head.y };
+
+    // Fast path: cumulative distances present and monotonic.
+    if (typeof head.d === 'number' && typeof trail[0].d === 'number') {
+      var target = head.d - distBehind;
+      if (target <= trail[0].d) return { x: trail[0].x, y: trail[0].y };
+      var lo = 0;
+      var hi = trail.length - 1;
+      while (lo < hi) {
+        var mid = (lo + hi) >> 1;
+        if (trail[mid].d < target) lo = mid + 1;
+        else hi = mid;
+      }
+      var b = trail[lo];
+      var a = trail[Math.max(0, lo - 1)];
+      var span = b.d - a.d;
+      var t = span > 0 ? (target - a.d) / span : 0;
+      return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+    }
+
+    // Fallback: walk segments from the head backwards.
+    var remaining = distBehind;
+    for (var i = trail.length - 1; i > 0; i--) {
+      var p = trail[i];
+      var q = trail[i - 1];
+      var dx = p.x - q.x;
+      var dy = p.y - q.y;
+      var seg = Math.sqrt(dx * dx + dy * dy);
+      if (seg >= remaining) {
+        var f = seg > 0 ? remaining / seg : 0;
+        return { x: p.x - dx * f, y: p.y - dy * f };
+      }
+      remaining -= seg;
+    }
+    return { x: trail[0].x, y: trail[0].y };
+  };
+})(globalThis.BR);
+if (typeof module !== 'undefined' && module.exports) module.exports = globalThis.BR;
+
+
+/* ===== save.js ===== */
+// Baraat Run — versioned, defensive save + missions. Pure logic, no DOM:
+// storage is injected (localStorage in the browser, a stub in tests).
+globalThis.BR = globalThis.BR || {};
+(function (BR) {
+  'use strict';
+
+  BR.SAVE_KEY = 'baraat-run-save-v1';
+  var SAVE_VERSION = 1;
+
+  // Missions run in tiers of three; activeMissions deals the first three
+  // unfinished. `metric` names match BR.runStats keys. Progress is
+  // cumulative across runs, except maxLine which tracks the best line.
+  BR.MISSIONS = [
+    { id: 'bank-25', text: 'Bank 25 dancers at venues', target: 25, metric: 'banked' },
+    { id: 'join-30', text: 'Invite 30 dancers to join', target: 30, metric: 'joined' },
+    { id: 'run-800', text: 'Run 800m in total', target: 800, metric: 'distance' },
+    { id: 'venue-3', text: 'Deliver to 3 venues', target: 3, metric: 'venues' },
+    { id: 'wah-5', text: 'Pull off 5 near misses', target: 5, metric: 'nearMisses' },
+    { id: 'line-15', text: 'Grow a line of 15 dancers', target: 15, metric: 'maxLine' },
+    { id: 'bank-100', text: 'Bank 100 dancers at venues', target: 100, metric: 'banked' },
+    { id: 'run-2500', text: 'Run 2500m in total', target: 2500, metric: 'distance' },
+    { id: 'coins-300', text: 'Collect 300 coins', target: 300, metric: 'coins' },
+    { id: 'venue-10', text: 'Deliver to 10 venues', target: 10, metric: 'venues' },
+    { id: 'line-30', text: 'Grow a line of 30 dancers', target: 30, metric: 'maxLine' },
+    { id: 'bank-300', text: 'Bank 300 dancers at venues', target: 300, metric: 'banked' }
+  ];
+
+  function missionReward(mission) {
+    var idx = BR.MISSIONS.indexOf(mission);
+    var tier = idx < 0 ? 0 : Math.floor(idx / 3);
+    return 30 + tier * 30; // 30 / 60 / 90 / 120 coins by tier
+  }
+
+  BR.defaultSave = function () {
+    return {
+      v: SAVE_VERSION,
+      best: { distance: 0, banked: 0, line: 0 },
+      coins: 0,
+      runs: 0,
+      missions: {},
+      doneMissions: [],
+      muted: false,
+      reducedMotion: false,
+      tutorialDone: false
+    };
+  };
+
+  function num(v, fallback) {
+    var n = typeof v === 'number' ? v : Number(v);
+    return isFinite(n) && n >= 0 ? n : fallback;
+  }
+
+  // Merge whatever survived into a clean save of the exact shape.
+  // Unknown/garbage fields are dropped, numbers clamped, never throws.
+  function sanitize(raw) {
+    var save = BR.defaultSave();
+    if (!raw || typeof raw !== 'object') return save;
+    if (raw.best && typeof raw.best === 'object') {
+      save.best.distance = num(raw.best.distance, 0);
+      save.best.banked = num(raw.best.banked, 0);
+      save.best.line = num(raw.best.line, 0);
+    }
+    save.coins = num(raw.coins, 0);
+    save.runs = Math.floor(num(raw.runs, 0));
+    if (raw.missions && typeof raw.missions === 'object') {
+      for (var i = 0; i < BR.MISSIONS.length; i++) {
+        var m = BR.MISSIONS[i];
+        var p = num(raw.missions[m.id], 0);
+        if (p > 0) save.missions[m.id] = Math.min(p, m.target);
+      }
+    }
+    if (Array.isArray(raw.doneMissions)) {
+      var known = {};
+      BR.MISSIONS.forEach(function (m) { known[m.id] = true; });
+      raw.doneMissions.forEach(function (id) {
+        if (typeof id === 'string' && known[id] && save.doneMissions.indexOf(id) < 0) {
+          save.doneMissions.push(id);
+        }
+      });
+    }
+    save.muted = raw.muted === true;
+    save.reducedMotion = raw.reducedMotion === true;
+    save.tutorialDone = raw.tutorialDone === true;
+    return save;
+  }
+
+  function resolveStorage(storage) {
+    if (storage) return storage;
+    try {
+      if (typeof localStorage !== 'undefined') return localStorage;
+    } catch (err) { /* storage blocked (private mode etc.) */ }
+    return null;
+  }
+
+  // Defensive load: missing storage, corrupt JSON, or a save from an
+  // incompatible version all fall back to a fresh default save.
+  BR.loadSave = function (storage) {
+    var store = resolveStorage(storage);
+    if (!store) return BR.defaultSave();
+    var raw = null;
+    try {
+      if (typeof store === 'string') raw = store;
+      else if (typeof store.getItem === 'function') raw = store.getItem(BR.SAVE_KEY);
+      else raw = store[BR.SAVE_KEY];
+    } catch (err) {
+      return BR.defaultSave();
+    }
+    if (raw == null || raw === '') return BR.defaultSave();
+    var parsed = raw;
+    if (typeof raw === 'string') {
+      try { parsed = JSON.parse(raw); } catch (err) { return BR.defaultSave(); }
+    }
+    if (!parsed || typeof parsed !== 'object') return BR.defaultSave();
+    if (typeof parsed.v === 'number' && parsed.v !== SAVE_VERSION) {
+      return BR.defaultSave(); // incompatible version: start clean
+    }
+    return sanitize(parsed);
+  };
+
+  // Persist; returns true on success, false if storage is unavailable
+  // or full. Never throws into gameplay.
+  BR.persistSave = function (storage, save) {
+    var store = resolveStorage(storage);
+    if (!store || !save) return false;
+    var clean = sanitize(save);
+    // Keep the caller's object in the canonical shape too.
+    save.v = clean.v;
+    save.best = clean.best;
+    save.coins = clean.coins;
+    save.runs = clean.runs;
+    save.missions = clean.missions;
+    save.doneMissions = clean.doneMissions;
+    save.muted = clean.muted;
+    save.reducedMotion = clean.reducedMotion;
+    save.tutorialDone = clean.tutorialDone;
+    try {
+      var text = JSON.stringify(clean);
+      if (typeof store.setItem === 'function') store.setItem(BR.SAVE_KEY, text);
+      else if (typeof store === 'object') store[BR.SAVE_KEY] = text;
+      else return false;
+      return true;
+    } catch (err) {
+      return false;
+    }
+  };
+
+  // The three missions currently on the card: first unfinished, in order.
+  BR.activeMissions = function (save) {
+    var done = (save && Array.isArray(save.doneMissions)) ? save.doneMissions : [];
+    var active = [];
+    for (var i = 0; i < BR.MISSIONS.length && active.length < 3; i++) {
+      if (done.indexOf(BR.MISSIONS[i].id) < 0) active.push(BR.MISSIONS[i]);
+    }
+    return active;
+  };
+
+  // Fold a finished run (BR.runStats shape) into the save, in place.
+  // Returns missions completed by this run and the bonus coins they paid;
+  // run coins are added to save.coins on top of that bonus.
+  BR.applyRunToSave = function (save, stats) {
+    if (!save || typeof save !== 'object') save = BR.defaultSave();
+    var clean = sanitize(save);
+    save.v = clean.v; save.best = clean.best; save.coins = clean.coins;
+    save.runs = clean.runs; save.missions = clean.missions;
+    save.doneMissions = clean.doneMissions; save.muted = clean.muted;
+    save.reducedMotion = clean.reducedMotion; save.tutorialDone = clean.tutorialDone;
+
+    stats = stats || {};
+    var distance = num(stats.distance, 0);
+    var banked = num(stats.banked, 0);
+    var coins = num(stats.coins, 0);
+    var maxLine = num(stats.maxLine != null ? stats.maxLine : stats.line, 0);
+
+    save.runs += 1;
+    save.coins += coins;
+    if (distance > save.best.distance) save.best.distance = distance;
+    if (banked > save.best.banked) save.best.banked = banked;
+    if (maxLine > save.best.line) save.best.line = maxLine;
+    if (stats.tutorialDone === true) save.tutorialDone = true;
+
+    var values = {
+      distance: distance,
+      banked: banked,
+      coins: coins,
+      maxLine: maxLine,
+      nearMisses: num(stats.nearMisses, 0),
+      venues: num(stats.venues, 0),
+      joined: num(stats.joined, 0)
+    };
+
+    var completed = [];
+    var coinsEarned = 0;
+    BR.MISSIONS.forEach(function (mission) {
+      if (save.doneMissions.indexOf(mission.id) >= 0) return;
+      var gain = values[mission.metric] || 0;
+      var prev = save.missions[mission.id] || 0;
+      var progress = mission.metric === 'maxLine'
+        ? Math.max(prev, gain)
+        : prev + gain;
+      progress = Math.min(progress, mission.target);
+      if (progress > 0) save.missions[mission.id] = progress;
+      if (progress >= mission.target) {
+        save.doneMissions.push(mission.id);
+        completed.push(mission);
+        coinsEarned += missionReward(mission);
+      }
+    });
+    save.coins += coinsEarned;
+    return { completed: completed, coinsEarned: coinsEarned };
+  };
+})(globalThis.BR);
+if (typeof module !== 'undefined' && module.exports) module.exports = globalThis.BR;
+
+
+/* ===== spawn.js ===== */
+// Baraat Run — spawn.js (Level/Balance)
+// Scripted tutorial street + seeded, solver-validated chunks + sawtooth ramp.
+// Contract: ARCHITECTURE.md. No DOM. Defensive: works if config/rng/collide
+// have not loaded yet (fallbacks below), reads BR.CONFIG fresh on every call.
+(function () {
+  'use strict';
+  var BR = (globalThis.BR = globalThis.BR || {});
+
+  // ---------- config fallbacks ----------
+  var FALLBACK_PALETTE = ['#FFB627', '#0E7C7B', '#1D3557', '#E85D9E',
+    '#7B5EA7', '#2E9E5B', '#FF7A45', '#3A86FF'];
+  function cfg() { return BR.CONFIG || {}; }
+  function speed0() { return cfg().SPEED0 || 250; }
+  function palette() {
+    var p = cfg().PALETTE;
+    return (p && p.length) ? p : FALLBACK_PALETTE;
+  }
+  function venueGapRange() {
+    var g = cfg().VENUE_GAP;
+    return (g && g.length === 2 && g[1] > g[0]) ? g : [11000, 15000];
+  }
+  // Playable street / player clamp per contract.
+  var STREET_L = 46, STREET_R = 494, CENTRE = 270;
+  var X_MIN = 70, X_MAX = 470;           // player head clamp
+  var HEAD_R = 20;                       // validator inflation
+  var CHUNK_H = 1200;
+
+  function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
+
+  // Wrap any rng shape ({next,range,int,pick,chance}) defensively.
+  function wrapRng(rng) {
+    var next = (rng && rng.next) ? function () { return rng.next(); }
+                                 : Math.random;
+    return {
+      next: next,
+      range: (rng && rng.range) ? function (a, b) { return rng.range(a, b); }
+        : function (a, b) { return a + next() * (b - a); },
+      int: (rng && rng.int) ? function (a, b) { return rng.int(a, b); }
+        : function (a, b) { return a + Math.floor(next() * (b - a + 1)); },
+      pick: (rng && rng.pick) ? function (arr) { return rng.pick(arr); }
+        : function (arr) { return arr[Math.floor(next() * arr.length)]; },
+      chance: (rng && rng.chance) ? function (p) { return rng.chance(p); }
+        : function (p) { return next() < p; }
+    };
+  }
+
+  // ---------- entity factory ----------
+  var localId = 1; // provisional ids; spawnAhead re-ids from state.nextId
+  var KIND_STYLE = {
+    puddle:    { r: 44, w: 120, h: 56, color: '#3A86FF' },
+    barricade: { r: 38, w: 100, h: 32, color: '#E4572E' },
+    cow:       { r: 48, w: 112, h: 64, color: '#FFF3D6' },
+    garland:   { r: 20, w: 40, h: 40, color: '#FFB627' },
+    chai:      { r: 20, w: 40, h: 40, color: '#0E7C7B' },
+    dj:        { r: 24, w: 52, h: 52, color: '#7B5EA7' }
+  };
+  function ent(type, kind, x, y, rng, color) {
+    var s = KIND_STYLE[kind] || {};
+    return {
+      id: localId++,
+      type: type,
+      kind: kind || null,
+      x: Math.round(x), y: Math.round(y),
+      r: s.r || (type === 'venue' ? 30 : 22),
+      w: s.w || (type === 'venue' ? STREET_R - STREET_L : 44),
+      h: s.h || (type === 'venue' ? 48 : 44),
+      taken: false,
+      phase: rng ? rng.range(0, Math.PI * 2) : (localId % 8) * 0.79,
+      color: color || s.color || null
+    };
+  }
+  function dancer(x, y, rng, colorIdx) {
+    var pal = palette();
+    var c = (colorIdx != null) ? pal[colorIdx % pal.length]
+                               : pal[Math.floor((rng ? rng.next() : Math.random()) * pal.length)];
+    return ent('dancer', null, clamp(x, X_MIN, X_MAX), y, rng, c);
+  }
+  function obstacle(kind, x, y, rng) {
+    return ent('obstacle', kind, clamp(x, 86, 454), y, rng);
+  }
+  function pickup(kind, x, y, rng) {
+    return ent('pickup', kind, clamp(x, X_MIN, X_MAX), y, rng);
+  }
+  function venueEnt(y) { return ent('venue', 'venue', CENTRE, y, null, '#FFB627'); }
+
+  // Barricade wall across the street with one guaranteed gap.
+  // Segments every 92px (w=100, so they overlap); any segment whose body
+  // would intrude into [gapX-gapW/2, gapX+gapW/2] is skipped.
+  function barricadeWall(list, y, gapX, gapW, rng) {
+    for (var x = 96; x <= 452; x += 89) {
+      if (x + 50 > gapX - gapW / 2 && x - 50 < gapX + gapW / 2) continue;
+      list.push(obstacle('barricade', x, y, rng));
+    }
+  }
+
+  // ---------- tutorial street (scripted, ~0-62s at SPEED0=250) ----------
+  // One verb at a time, first reward ~2.8s, no fail state (logic enforces
+  // grace); puddle is offset so a centre runner's head misses it and only
+  // the snaking line may clip it — teaches "hits cost dancers, not life".
+  function tutorialVenueY() { return Math.round(speed0() * 35); } // 8750 @250
+
+  BR.tutorialEntities = function () {
+    var list = [], i;
+    var vy = tutorialVenueY();
+    // 0-5s: one dancer dead ahead, visible from the start line.
+    list.push(dancer(CENTRE, 700, null, 0));
+    // 5-15s: gentle S-curve of 5, no obstacles.
+    var sCurve = [[270, 1500], [196, 1840], [178, 2180], [229, 2520], [312, 2860]];
+    for (i = 0; i < sCurve.length; i++)
+      list.push(dancer(sCurve[i][0], sCurve[i][1], null, i + 1));
+    // Two more to grow the line before the first hazard.
+    list.push(dancer(270, 3400, null, 6));
+    list.push(dancer(300, 3780, null, 7));
+    // 15-25s: first puddle, offset right of centre (head at 270 misses:
+    // dx=65 > forgiving hitbox; the S-curve trail may clip it).
+    list.push(obstacle('puddle', 335, 4700, null));
+    // Regrow arc after the puddle, then run-up to the venue.
+    list.push(dancer(200, 5450, null, 2));
+    list.push(dancer(270, 5850, null, 3));
+    list.push(dancer(340, 6250, null, 4));
+    list.push(dancer(270, 6850, null, 5));
+    list.push(dancer(235, 7350, null, 0));
+    // ~35s: first venue — bank the baraat.
+    list.push(venueEnt(vy));
+    // 40-60s, new street: fresh dancers, first barricade (wide 164px gap
+    // centre-right), first DJ pickup on the gap line, more dancers, chai.
+    list.push(dancer(270, vy + 750, null, 1));
+    list.push(dancer(210, vy + 1150, null, 2));
+    list.push(dancer(330, vy + 1550, null, 3));
+    barricadeWall(list, vy + 2450, 320, 164, null); // segments 96,185,452
+    list.push(pickup('dj', 320, vy + 3250, null));
+    list.push(dancer(270, vy + 3650, null, 4));
+    list.push(dancer(200, vy + 4050, null, 5));
+    list.push(dancer(340, vy + 4450, null, 6));
+    list.push(pickup('chai', 270, vy + 5050, null));
+    list.push(dancer(240, vy + 5450, null, 7));
+    list.push(dancer(300, vy + 5850, null, 0));
+    list.sort(function (a, b) { return a.y - b.y; });
+    return list;
+  };
+
+  BR.tutorialCoach = function (state) {
+    if (!state || !state.player) return null;
+    if (state.tutorial && (state.tutorial.done || state.tutorial.active === false))
+      return null;
+    var y = state.player.y, vy = tutorialVenueY();
+    if (y < 700) return 'Drag to steer! 👉';
+    if (y < 1450) return 'Shabash! 🎉';
+    if (y < 3350) return 'Dancers join your baraat!';
+    if (y < 4700) return 'Puddles scatter dancers — keep going!';
+    if (y < vy - 950) return 'Keep the baraat growing! 🥁';
+    if (y < vy) return 'Deliver everyone to the venue!';
+    if (y < vy + 1250) return 'Shabash! Banked! 🎉';
+    if (y < vy + 2450) return 'New street — fresh baraat!';
+    if (y < vy + 3050) return 'Barricades shed dancers — find the gap!';
+    if (y < vy + 4050) return 'DJ zone! Dancers join faster! 🔊';
+    if (y < vy + 5050) return 'Chai refills your mood! ☕';
+    if (y < vy + 6250) return "You're ready — keep dancing! 💃";
+    return null; // past the tutorial zone
+  };
+
+  // ---------- chunk patterns ----------
+  // Every pattern is built around an explicit safe corridor (gapX) with
+  // dancers marking the golden path, then solver-checked; on the (should
+  // never happen) validation failure obstacles are stripped as repair.
+  function dancerArc(list, rng, cx, y, n, spread, dy) {
+    for (var i = 0; i < n; i++) {
+      var t = n === 1 ? 0 : (i / (n - 1)) * 2 - 1;      // -1..1
+      var x = cx + t * spread;
+      list.push(dancer(x, y + Math.abs(t) * dy + i * 46, rng));
+    }
+  }
+  function dancerLine(list, rng, x0, y, n, dxPer, dyPer) {
+    var x = x0;
+    for (var i = 0; i < n; i++) {
+      list.push(dancer(x, y + i * dyPer, rng));
+      x = clamp(x + dxPer, 110, 430);
+    }
+  }
+  function pickupKind(rng, difficulty) {
+    var r = rng.next();
+    if (r < 0.20) return 'dj';
+    if (r < 0.20 + (difficulty > 0.55 ? 0.45 : 0.35)) return 'chai';
+    return 'garland';
+  }
+
+  var PATTERNS = {
+    // Rest / coin-shower beat: no obstacles, dancer shower + pickup.
+    rest: function (list, rng, y0, d) {
+      dancerArc(list, rng, CENTRE, y0 + 220, 5, 150, 130);
+      dancerArc(list, rng, CENTRE, y0 + 640, 5, 170, 130);
+      list.push(pickup(pickupKind(rng, d), CENTRE, y0 + 1010, rng));
+    },
+    // Dancer arc/line sweep, at most one gentle puddle off the path.
+    arc: function (list, rng, y0, d) {
+      var cx = rng.range(180, 360);
+      dancerArc(list, rng, cx, y0 + 260, 5 + Math.round(d * 3), 140, 160);
+      dancerLine(list, rng, rng.range(150, 390), y0 + 760, 4, rng.range(-46, 46), 105);
+      if (d > 0.25 && rng.chance(0.6)) {
+        var px = cx < CENTRE ? rng.range(350, 420) : rng.range(120, 190);
+        list.push(obstacle('puddle', px, y0 + 620, rng));
+      }
+    },
+    // S-line of dancers + pickup trail along the same line.
+    line: function (list, rng, y0, d) {
+      var x = rng.range(170, 370), dir = rng.chance(0.5) ? 1 : -1;
+      for (var i = 0; i < 7; i++) {
+        list.push(dancer(x + Math.sin(i * 0.85) * 95 * dir, y0 + 180 + i * 140, rng));
+      }
+      list.push(pickup(pickupKind(rng, d), x, y0 + 640, rng));
+      if (d > 0.4 && rng.chance(0.5))
+        list.push(obstacle('puddle', x < CENTRE ? 400 : 140, y0 + 980, rng));
+    },
+    // Puddle pair with a clear gap; dancers thread the gap (golden path).
+    puddles: function (list, rng, y0, d) {
+      var gapX = rng.range(170, 370);
+      var gapHalf = 105 - d * 30;                        // 105 -> 75
+      var y = y0 + 560;
+      list.push(obstacle('puddle', gapX - gapHalf - 58, y, rng));
+      list.push(obstacle('puddle', gapX + gapHalf + 58, y + rng.range(-40, 40), rng));
+      if (d > 0.55 && rng.chance(0.6))                   // third, far side
+        list.push(obstacle('puddle', gapX < CENTRE ? 425 : 115, y + 470, rng));
+      dancerLine(list, rng, gapX, y0 + 200, 3, 0, 120);
+      dancerLine(list, rng, gapX, y + 190, 3, rng.range(-30, 30), 120);
+    },
+    // Barricade wall, gap narrows with difficulty (210 -> 135px).
+    barricade: function (list, rng, y0, d) {
+      var gapX = rng.range(160, 380);
+      var gapW = 210 - d * 75;
+      barricadeWall(list, y0 + 600, gapX, gapW, rng);
+      dancerLine(list, rng, gapX, y0 + 240, 3, 0, 120);
+      dancerArc(list, rng, gapX, y0 + 820, 4, 90, 70);
+      if (d > 0.5 && rng.chance(0.5))
+        list.push(pickup(pickupKind(rng, d), gapX, y0 + 1010, rng));
+    },
+    // Cow moment: placid cow mid-street, dancer arcs both sides so the
+    // line splits around her. No second obstacle in the same beat.
+    cow: function (list, rng, y0, d) {
+      var cx = rng.range(200, 340);
+      list.push(obstacle('cow', cx, y0 + 600, rng));
+      dancerArc(list, rng, 140, y0 + 330, 3, 55, 60);
+      dancerArc(list, rng, 400, y0 + 330, 3, 55, 60);
+      dancerArc(list, rng, CENTRE, y0 + 900, 4, 130, 80);
+      if (rng.chance(0.4)) list.push(pickup('garland', cx < CENTRE ? 410 : 130, y0 + 600, rng));
+    },
+    // Pickup trail with escort dancers, one offset puddle at higher d.
+    pickupTrail: function (list, rng, y0, d) {
+      var x = rng.range(160, 380), drift = rng.range(-55, 55);
+      var kind = pickupKind(rng, d);
+      for (var i = 0; i < 3; i++) {
+        list.push(pickup(i === 1 ? kind : 'garland',
+          clamp(x + drift * i, 100, 440), y0 + 300 + i * 300, rng));
+        list.push(dancer(clamp(x + drift * i + 62, 90, 450), y0 + 300 + i * 300, rng));
+        list.push(dancer(clamp(x + drift * i - 62, 90, 450), y0 + 300 + i * 300, rng));
+      }
+      if (d > 0.45 && rng.chance(0.55))
+        list.push(obstacle('puddle', x < CENTRE ? 405 : 135, y0 + 760, rng));
+    },
+    // Two obstacle rows, gaps on opposite sides (d > 0.35). Rows 520px
+    // apart: >=1.3s between required inputs even at top speed.
+    slalom: function (list, rng, y0, d) {
+      var leftFirst = rng.chance(0.5);
+      var g1 = leftFirst ? rng.range(150, 210) : rng.range(330, 390);
+      var g2 = leftFirst ? rng.range(330, 390) : rng.range(150, 210);
+      var gapW = 195 - d * 55;                           // 195 -> 140
+      if (rng.chance(0.5)) {
+        barricadeWall(list, y0 + 340, g1, gapW, rng);
+        barricadeWall(list, y0 + 860, g2, gapW, rng);
+      } else {
+        list.push(obstacle('puddle', g1 < CENTRE ? 360 : 180, y0 + 340, rng));
+        list.push(obstacle('puddle', g1 < CENTRE ? 445 : 95, y0 + 340, rng));
+        list.push(obstacle('puddle', g2 < CENTRE ? 360 : 180, y0 + 860, rng));
+        list.push(obstacle('puddle', g2 < CENTRE ? 445 : 95, y0 + 860, rng));
+      }
+      dancerLine(list, rng, g1, y0 + 470, 2, (g2 - g1) / 3, 130);
+      list.push(dancer(g2, y0 + 1010, rng));
+    },
+    // Test beat (d > 0.6): barricade then puddle pair, gaps aligned-ish
+    // so the challenge is density, not a teleport.
+    gauntlet: function (list, rng, y0, d) {
+      var gapX = rng.range(180, 360);
+      barricadeWall(list, y0 + 360, gapX, 150 - (d - 0.6) * 40, rng);
+      var g2 = clamp(gapX + rng.range(-90, 90), 160, 380);
+      list.push(obstacle('puddle', g2 - 128, y0 + 880, rng));
+      list.push(obstacle('puddle', g2 + 128, y0 + 880, rng));
+      dancerLine(list, rng, gapX, y0 + 500, 2, (g2 - gapX) / 2, 130);
+      list.push(pickup('chai', g2, y0 + 1060, rng));
+    }
+  };
+
+  function pickPattern(rng, chunkIndex, d) {
+    if (chunkIndex > 0 && chunkIndex % 9 === 8) return 'rest'; // breather
+    // Weighted table; weights shift with difficulty (teach -> test).
+    var table = [
+      ['rest',        d < 0.18 ? 26 : 5],
+      ['arc',         20 - d * 8],
+      ['line',        16 - d * 5],
+      ['pickupTrail', 12],
+      ['puddles',     6 + d * 16],
+      ['barricade',   5 + d * 16],
+      ['cow',         4 + d * 8],
+      ['slalom',      d > 0.35 ? (d - 0.35) * 34 : 0],
+      ['gauntlet',    d > 0.60 ? (d - 0.60) * 40 : 0]
+    ];
+    var total = 0, i;
+    for (i = 0; i < table.length; i++) total += Math.max(0, table[i][1]);
+    var roll = rng.next() * total;
+    for (i = 0; i < table.length; i++) {
+      roll -= Math.max(0, table[i][1]);
+      if (roll <= 0) return table[i][0];
+    }
+    return 'arc';
+  }
+
+  BR.makeChunk = function (rngIn, chunkIndex, y0, difficulty) {
+    var rng = wrapRng(rngIn);
+    var d = clamp(difficulty == null ? 0.3 : difficulty, 0, 1);
+    var name = pickPattern(rng, chunkIndex || 0, d);
+    var list = [];
+    PATTERNS[name](list, rng, y0, d);
+    // Fairness: never bait a dancer/pickup inside an obstacle hitbox.
+    var obs = list.filter(function (e) { return e.type === 'obstacle'; });
+    list = list.filter(function (e) {
+      if (e.type === 'obstacle') return true;
+      for (var i = 0; i < obs.length; i++) {
+        var dx = e.x - obs[i].x, dy = e.y - obs[i].y;
+        if (dx * dx + dy * dy < Math.pow(obs[i].r + 46, 2)) return false;
+      }
+      return true;
+    });
+    // Solver check + repair: guaranteed survivable, by construction AND proof.
+    if (!BR.validateChunk(list, y0, CHUNK_H))
+      list = list.filter(function (e) { return e.type !== 'obstacle'; });
+    list.sort(function (a, b) { return a.y - b.y; });
+    return { entities: list, height: CHUNK_H, pattern: name };
+  };
+
+  // ---------- validator: discretised reachability (DP over grid) ----------
+  // x step 20px across player clamp, y step 40px; obstacle hitboxes
+  // inflated by head radius; lateral move <=40px per 40px forward (45°,
+  // comfortably inside drag-steer capability). Conservative: barricade
+  // segments validate as circles, stricter than their thin visual.
+  function hitRadius(e) {
+    if (BR.entityHitbox) {
+      try { var hb = BR.entityHitbox(e); if (hb && hb.r) return hb.r; } catch (err) {}
+    }
+    if (e.kind === 'cow') return Math.max(e.r || 48, (e.w || 112) * 0.42);
+    if (e.kind === 'barricade') return Math.max(e.r || 38, (e.w || 100) * 0.38);
+    return (e.r || 40) * 0.82; // forgiving puddle
+  }
+  BR.validateChunk = function (entities, y0, height) {
+    var obs = (entities || []).filter(function (e) {
+      return e.type === 'obstacle' && !e.taken;
+    });
+    if (!obs.length) return true;
+    var h = height || CHUNK_H;
+    var cols = [], x;
+    for (x = X_MIN; x <= X_MAX; x += 20) cols.push(x);
+    var reach = cols.map(function () { return true; });
+    for (var y = y0; y <= y0 + h; y += 40) {
+      var next = cols.map(function (cx, ci) {
+        for (var i = 0; i < obs.length; i++) {
+          var dx = cx - obs[i].x, dy = y - obs[i].y;
+          var rr = hitRadius(obs[i]) + HEAD_R;
+          if (dx * dx + dy * dy < rr * rr) return false;
+        }
+        // reachable from previous row within lateral budget (2 cols)
+        for (var dc = -2; dc <= 2; dc++) {
+          var pi = ci + dc;
+          if (pi >= 0 && pi < cols.length && reach[pi]) return true;
+        }
+        return false;
+      });
+      reach = next;
+      if (!reach.some(Boolean)) return false;
+    }
+    return reach.some(Boolean);
+  };
+
+  // ---------- sawtooth difficulty by distance ----------
+  // 9000px cycle (~30s): teach -> settle -> REST -> test, so a rest beat
+  // always precedes the test/speed-up band. Base density grows with
+  // distance; opening stretch is capped gentle (teach band 0-500m).
+  BR.spawnDifficulty = function (y) {
+    var base = Math.min(0.85, 0.12 + Math.max(0, y) / 75000);
+    var phase = ((y % 9000) + 9000) % 9000 / 9000;
+    var d;
+    if (phase < 0.30) d = base * 0.55;            // teach
+    else if (phase < 0.55) d = base * 0.80;       // settle
+    else if (phase < 0.70) d = 0.05;              // rest / coin shower
+    else d = Math.min(1, base * 1.15 + 0.10);     // test
+    if (y < 6000) d = Math.min(d, 0.10 + (y / 6000) * 0.20);
+    return clamp(d, 0, 1);
+  };
+
+  // ---------- spawnAhead ----------
+  BR.spawnAhead = function (state) {
+    if (!state || !state.player) return;
+    var rng = wrapRng(state.rng);
+    state.entities = state.entities || [];
+    if (state.nextId == null) state.nextId = 1;
+    if (state.chunkIndex == null) state.chunkIndex = 0;
+    if (state.spawnY == null) state.spawnY = state.player.y;
+    var gap = venueGapRange();
+    function rollGap() { return Math.round(rng.range(gap[0], gap[1])); }
+    function addAll(list) {
+      for (var i = 0; i < list.length; i++) {
+        list[i].id = state.nextId++;
+        state.entities.push(list[i]);
+      }
+    }
+
+    // Scripted tutorial street, seeded exactly once.
+    if (state.tutorial && state.tutorial.active && !state._tutorialSeeded) {
+      state._tutorialSeeded = true;
+      state.tutorial.seeded = true;
+      var tut = BR.tutorialEntities();
+      addAll(tut);
+      var lastY = tut[tut.length - 1].y;
+      state.spawnY = Math.max(state.spawnY, lastY + 500);
+      // Next venue after the scripted one (unless logic already set a
+      // later one); a nextVenueY at/before the scripted venue is spent.
+      if (state.nextVenueY == null || state.nextVenueY <= tutorialVenueY())
+        state.nextVenueY = tutorialVenueY() + rollGap();
+    }
+    if (state.nextVenueY == null)
+      state.nextVenueY = Math.round(state.player.y) + rollGap();
+
+    // Fill chunks until comfortably past the top of the screen.
+    var target = state.player.y + 1500;
+    var guard = 0;
+    while (state.spawnY < target && guard++ < 24) {
+      var y0 = state.spawnY;
+      var d = BR.spawnDifficulty(y0);
+      if (state._spawnRestNext) { d = Math.min(d, 0.12); state._spawnRestNext = false; }
+      var chunk = BR.makeChunk(state.rng, state.chunkIndex, y0, d);
+      state.chunkIndex++;
+      var ents = chunk.entities;
+
+      // Venue gate inside this chunk: clear hazards near the gate so the
+      // pour-in is a pure reward beat, then schedule the next venue and
+      // force a rest chunk after it (fresh street, fresh baraat).
+      if (state.nextVenueY >= y0 && state.nextVenueY < y0 + chunk.height) {
+        var vy = state.nextVenueY;
+        ents = ents.filter(function (e) {
+          if (Math.abs(e.y - vy) < 130) return false;
+          if (e.type === 'obstacle' && Math.abs(e.y - vy) < 320) return false;
+          return true;
+        });
+        ents.push(venueEnt(vy));
+        ents.sort(function (a, b) { return a.y - b.y; });
+        state.nextVenueY = vy + rollGap();
+        state._spawnRestNext = true;
+      }
+      addAll(ents);
+      state.spawnY = y0 + chunk.height;
+    }
+
+    // Prune behind the player and anything already taken/joined.
+    var cutoff = state.player.y - 400;
+    state.entities = state.entities.filter(function (e) {
+      return !e.taken && e.y >= cutoff;
+    });
+  };
+
+  if (typeof module !== 'undefined' && module.exports) module.exports = BR;
+})();
+
+
+/* ===== logic.js ===== */
+// Baraat Run — core simulation. Pure logic, no DOM: main.js feeds input,
+// render.js draws state, audio/particles consume state.events.
+// Rules per ARCHITECTURE.md: shed dancers instead of dying, bank the line
+// at venues, mood is the clock, tutorial minute cannot kill you.
+globalThis.BR = globalThis.BR || {};
+(function (BR) {
+  'use strict';
+
+  function C() { return BR.CONFIG; }
+  function clamp(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v); }
+  function isNum(v) { return typeof v === 'number' && isFinite(v); }
+
+  function pushEvent(state, type, x, y, text, amount) {
+    state.events.push({
+      type: type,
+      x: isNum(x) ? x : state.player.x,
+      y: isNum(y) ? y : state.player.y,
+      text: text || '',
+      amount: isNum(amount) ? amount : 0
+    });
+  }
+
+  function isGrace(state) {
+    // First tutorial minute: cannot die, mood floored, hits shed less.
+    return !!(state.tutorial && state.tutorial.active &&
+      state.time < C().TUTORIAL_GRACE_T);
+  }
+
+  // Recorded head path, seeded straight behind the start so a line
+  // (e.g. the 5 revive dancers) has somewhere to stand immediately.
+  function seedTrail(x) {
+    var trail = [];
+    for (var y = -1440; y < 0; y += C().TRAIL_STEP) {
+      trail.push({ x: x, y: y, d: y });
+    }
+    trail.push({ x: x, y: 0, d: 0 });
+    return trail;
+  }
+
+  function freshPlayer() {
+    return {
+      x: C().PLAYER_START_X, y: 0, speed: C().SPEED0, mood: 100,
+      invuln: 0, magnetT: 0, djT: 0, coins: 0, banked: 0, venues: 0,
+      nearCombo: 0, bestCombo: 0
+    };
+  }
+
+  function freshStats() {
+    return { joined: 0, shed: 0, maxLine: 0, nearMisses: 0, bankedBest: 0 };
+  }
+
+  BR.createGame = function (opts) {
+    opts = opts || {};
+    var seed = opts.seed != null ? opts.seed : 20261217;
+    return {
+      mode: 'ready',
+      time: 0,
+      seed: seed,
+      rng: BR.createRng(seed),
+      player: freshPlayer(),
+      line: [],
+      trail: seedTrail(C().PLAYER_START_X),
+      entities: [],
+      events: [],
+      tutorial: { active: !!opts.tutorial, done: false },
+      coach: null,
+      spawnY: 420,
+      nextVenueY: C().VENUE_GAP[0],
+      chunkIndex: 0,
+      reviveUsed: false,
+      reviveT: 0,
+      overReason: null,
+      stats: freshStats(),
+      showHowTo: false,
+      // internal feel timers (not part of the render contract)
+      _vx: 0, _comboT: 0, _venueEaseT: 0, _hitSlowT: 0, _pruneT: 0
+    };
+  };
+
+  BR.worldToScreen = function (state, x, y) {
+    var py = state && state.player ? state.player.y : 0;
+    return { x: x, y: C().PLAYER_SCREEN_Y - (y - py) };
+  };
+
+  BR.lineMultiplier = function (state) {
+    var n = state && state.line ? state.line.length : 0;
+    return Math.min(C().MULT_CAP, 1 + Math.floor(n / 5));
+  };
+
+  BR.runStats = function (state) {
+    var p = state.player;
+    return {
+      distance: Math.floor(Math.max(0, p.y) / 50),
+      banked: p.banked,
+      coins: p.coins,
+      maxLine: state.stats.maxLine,
+      nearMisses: state.stats.nearMisses,
+      venues: p.venues,
+      joined: state.stats.joined
+    };
+  };
+
+  function fallbackCoach(state) {
+    var t = state.time;
+    if (t < 6) return 'Drag to steer!';
+    if (t < 16) return 'Collect the dancers!';
+    if (t < 26) return 'Puddles scatter your line!';
+    if (t < 40) return 'Deliver them to the venue!';
+    if (t < 60) return 'Find the gap in the barricade!';
+    return null;
+  }
+
+  function updateCoach(state, emit) {
+    var text = null;
+    if (isGrace(state)) {
+      if (typeof BR.tutorialCoach === 'function') {
+        text = BR.tutorialCoach(state) || null;
+      } else {
+        text = fallbackCoach(state);
+      }
+    }
+    if (text !== state.coach) {
+      state.coach = text;
+      if (emit && text) pushEvent(state, 'coach', state.player.x, state.player.y, text, 0);
+    }
+  }
+
+  BR.startRun = function (state, save, opts) {
+    opts = opts || {};
+    if (!state) state = BR.createGame(opts);
+    if (opts.seed != null) {
+      state.seed = opts.seed;
+      state.rng = BR.createRng(opts.seed);
+    }
+    var tutorial = typeof opts.tutorial === 'boolean'
+      ? opts.tutorial
+      : !(save && save.tutorialDone);
+
+    state.mode = 'playing';
+    state.time = 0;
+    state.player = freshPlayer();
+    state.line = [];
+    state.trail = seedTrail(state.player.x);
+    state.entities = [];
+    state.events = [];
+    state.tutorial = { active: tutorial, done: false };
+    state.coach = null;
+    state.chunkIndex = 0;
+    state.reviveUsed = false;
+    state.reviveT = 0;
+    state.overReason = null;
+    state.stats = freshStats();
+    state.showHowTo = false;
+    state._vx = 0; state._comboT = 0; state._venueEaseT = 0;
+    state._hitSlowT = 0; state._pruneT = 0;
+    state._tutorialSeeded = false;
+
+    if (tutorial) {
+      // Scripted street first; random spawning resumes after it.
+      state.nextVenueY = C().SPEED0 * 35; // first bank ~35s in
+      state.spawnY = 1400;
+      if (typeof BR.tutorialEntities === 'function') {
+        var scripted = BR.tutorialEntities() || [];
+        state.entities = scripted.slice();
+        // spawnAhead also seeds the tutorial street; flag it done so
+        // the scripted entities are not added twice.
+        state._tutorialSeeded = true;
+        state.tutorial.seeded = true;
+        var maxY = 0;
+        scripted.forEach(function (e) { if (e && e.y > maxY) maxY = e.y; });
+        if (maxY > 0) state.spawnY = maxY + 600;
+      }
+    } else {
+      state.spawnY = 420; // a breath before the first chunk
+      state.nextVenueY = state.rng.range(C().VENUE_GAP[0], C().VENUE_GAP[1]);
+    }
+
+    if (typeof BR.spawnAhead === 'function') BR.spawnAhead(state);
+    updateCoach(state, false);
+    return state;
+  };
+
+  function updateFollowers(state) {
+    var spacing = C().DANCER_SPACING;
+    for (var i = 0; i < state.line.length; i++) {
+      var pos = BR.sampleTrail(state.trail, (i + 1) * spacing);
+      state.line[i].x = pos.x;
+      state.line[i].y = pos.y;
+    }
+  }
+
+  function targetSpeed(state) {
+    var p = state.player;
+    var cfg = C();
+    var base;
+    if (isGrace(state)) {
+      base = cfg.SPEED0; // scripted tutorial timings assume this speed
+    } else {
+      var t = clamp(Math.max(0, p.y) / cfg.SPEED_RAMP_PX, 0, 1);
+      base = cfg.SPEED0 + (cfg.SPEED_MAX - cfg.SPEED0) * t;
+      // Sawtooth rest beats: ease off ~5% at each 500m band, then recover.
+      var phase = ((Math.max(0, p.y) + 12500) % 25000) / 25000;
+      if (phase < 0.18) base *= 1 - (1 - phase / 0.18) * 0.05;
+    }
+    if (state._venueEaseT > 0) base *= 1 - 0.18 * (state._venueEaseT / 1.1);
+    if (state._hitSlowT > 0) base *= 1 - 0.25 * (state._hitSlowT / 0.35);
+    if (p.djT > 0) base *= cfg.DJ_SPEED_MULT;
+    var cap = cfg.SPEED_MAX * (p.djT > 0 ? cfg.DJ_SPEED_MULT : 1);
+    return Math.min(base, cap);
+  }
+
+  function endRun(state, reason) {
+    state.overReason = reason;
+    state.player.nearCombo = 0;
+    state._comboT = 0;
+    if (!state.reviveUsed) {
+      state.mode = 'revive';
+      state.reviveT = C().REVIVE_T;
+    } else {
+      state.mode = 'over';
+      state.reviveT = 0;
+      pushEvent(state, 'over', state.player.x, state.player.y, reason, state.player.banked);
+    }
+  }
+
+  BR.revive = function (state) {
+    if (!state || state.mode !== 'revive') return false;
+    var p = state.player;
+    state.reviveUsed = true;
+    state.reviveT = 0;
+    state.mode = 'playing';
+    p.mood = 60;
+    p.invuln = 2.5;
+    state._vx = 0;
+    for (var i = 0; i < 5; i++) {
+      state.line.push({
+        color: state.rng.pick(C().PALETTE),
+        phase: state.rng.range(0, Math.PI * 2),
+        x: p.x, y: p.y - (state.line.length + 1) * C().DANCER_SPACING
+      });
+    }
+    if (state.line.length > state.stats.maxLine) {
+      state.stats.maxLine = state.line.length;
+    }
+    updateFollowers(state);
+    pushEvent(state, 'revive', p.x, p.y, 'BARAAT IS BACK!', 5);
+    return true;
+  };
+
+  BR.declineRevive = function (state) {
+    if (!state || state.mode !== 'revive') return false;
+    state.mode = 'over';
+    state.reviveT = 0;
+    pushEvent(state, 'over', state.player.x, state.player.y,
+      state.overReason || '', state.player.banked);
+    return true;
+  };
+
+  function joinDancer(state, e) {
+    var p = state.player;
+    e.taken = true;
+    state.line.push({
+      color: e.color || state.rng.pick(C().PALETTE),
+      phase: isNum(e.phase) ? e.phase : state.rng.range(0, Math.PI * 2),
+      x: p.x,
+      y: p.y - state.line.length * C().DANCER_SPACING
+    });
+    state.stats.joined += 1;
+    if (state.line.length > state.stats.maxLine) {
+      state.stats.maxLine = state.line.length;
+    }
+    p.mood = Math.min(100, p.mood + C().JOIN_MOOD);
+    updateFollowers(state);
+    pushEvent(state, 'join', e.x, e.y,
+      state.stats.joined === 1 ? 'SHABASH!' : '', state.line.length);
+  }
+
+  function collectPickup(state, e) {
+    var p = state.player;
+    e.taken = true;
+    var text = '';
+    var amount = 0;
+    if (e.kind === 'chai') {
+      p.mood = Math.min(100, p.mood + C().CHAI_MOOD);
+      text = 'CHAI +' + C().CHAI_MOOD;
+      amount = C().CHAI_MOOD;
+    } else if (e.kind === 'garland') {
+      p.magnetT = C().MAGNET_T;
+      text = 'GARLAND MAGNET!';
+      amount = C().MAGNET_T;
+    } else if (e.kind === 'dj') {
+      p.djT = C().DJ_T;
+      text = 'DJ ZONE!';
+      amount = C().DJ_T;
+    }
+    pushEvent(state, 'pickup', e.x, e.y, text, amount);
+  }
+
+  function bankAtVenue(state, e) {
+    var p = state.player;
+    e.taken = true;
+    var count = state.line.length;
+    var mult = BR.lineMultiplier(state);
+    var gain = count > 0 ? count * mult : 10; // empty line: small coins
+    p.coins += gain;
+    p.banked += count;
+    p.venues += 1;
+    p.mood = 100;
+    state.line = [];
+    if (count > state.stats.bankedBest) state.stats.bankedBest = count;
+    state._venueEaseT = 1.1; // brief breath before the next street
+    // Logic owns nextVenueY; spawn places the gate there. If spawn has
+    // already advanced it past this venue, keep spawn's value.
+    if (!(state.nextVenueY > e.y + 1)) {
+      state.nextVenueY = e.y + state.rng.range(C().VENUE_GAP[0], C().VENUE_GAP[1]);
+    }
+    pushEvent(state, 'venue', p.x, e.y, '', count);
+    pushEvent(state, 'bank', p.x, e.y,
+      count > 0 ? '+' + gain + ' COINS' : 'MOOD REFILLED', count);
+    if (gain > 0) pushEvent(state, 'coin', p.x, e.y, '', gain);
+  }
+
+  function hitObstacle(state, e) {
+    var p = state.player;
+    var grace = isGrace(state);
+    e.taken = true; // spent: the line behind you does not re-hit it
+    p.invuln = C().INVULN_T;
+    p.nearCombo = 0;
+    state._comboT = 0;
+    state._hitSlowT = 0.35;
+    p.mood = Math.max(grace ? 50 : 0, p.mood - C().HIT_MOOD);
+
+    if (e.kind === 'cow') {
+      // Placid cow: bounce off sideways, line splits around her path.
+      var dir = p.x < e.x ? -1 : 1;
+      p.x = clamp(p.x + dir * 48, C().PLAYER_X_MIN, C().PLAYER_X_MAX);
+      state._vx = dir * 260;
+    }
+
+    if (state.line.length === 0) {
+      pushEvent(state, 'hit', e.x, e.y, grace ? 'OOF!' : '', 0);
+      if (!grace) endRun(state, 'hit');
+      return;
+    }
+    var shed = Math.min(grace ? 2 : 3, state.line.length);
+    state.line.length -= shed;
+    state.stats.shed += shed;
+    pushEvent(state, 'hit', e.x, e.y, '', shed);
+    pushEvent(state, 'shed', e.x, e.y, '-' + shed, shed);
+  }
+
+  function interactions(state, prevY) {
+    var p = state.player;
+    var cfg = C();
+    var joinR = p.magnetT > 0
+      ? cfg.MAGNET_R + (p.djT > 0 ? 18 : 0)
+      : (p.djT > 0 ? cfg.DJ_JOIN_R : cfg.JOIN_R);
+    var i, e, dx, dy;
+
+    // Dancers join, pickups collect, venue banks (forgiving first).
+    for (i = 0; i < state.entities.length; i++) {
+      e = state.entities[i];
+      if (!e || e.taken) continue;
+      dy = e.y - p.y;
+      if (e.type === 'dancer') {
+        if (dy > joinR || dy < -joinR) continue;
+        dx = e.x - p.x;
+        if (dx * dx + dy * dy <= joinR * joinR) joinDancer(state, e);
+      } else if (e.type === 'pickup') {
+        if (dy > cfg.PICKUP_R || dy < -cfg.PICKUP_R) continue;
+        dx = e.x - p.x;
+        if (dx * dx + dy * dy <= cfg.PICKUP_R * cfg.PICKUP_R) collectPickup(state, e);
+      } else if (e.type === 'venue') {
+        // Gate spans the street: crossing its line banks, any x.
+        if (e.y <= p.y && e.y > p.y - 300) bankAtVenue(state, e);
+      }
+    }
+
+    // Head vs obstacle: shed, don't die (unless the line is empty).
+    if (p.invuln <= 0) {
+      for (i = 0; i < state.entities.length; i++) {
+        e = state.entities[i];
+        if (!e || e.taken || e.type !== 'obstacle') continue;
+        if (Math.abs(e.y - p.y) > 140) continue;
+        var hb = BR.entityHitbox(e);
+        if (BR.circleHit(p.x, p.y, cfg.HEAD_R, hb.x, hb.y, hb.r)) {
+          hitObstacle(state, e);
+          break;
+        }
+      }
+      if (state.mode !== 'playing') return;
+    }
+
+    // Line vs obstacle: a clipping follower sheds alone. Every other
+    // follower is checked with a forgiving radius; each obstacle can
+    // only claim one dancer before it is spent.
+    if (state.line.length > 1) {
+      var tailY = p.y - (state.line.length + 2) * cfg.DANCER_SPACING - 80;
+      var shedIdx = [];
+      for (i = 0; i < state.entities.length; i++) {
+        e = state.entities[i];
+        if (!e || e.taken || e.type !== 'obstacle') continue;
+        if (e.y >= p.y - 24 || e.y < tailY) continue;
+        var ohb = BR.entityHitbox(e);
+        for (var f = 1; f < state.line.length; f += 2) {
+          if (shedIdx.indexOf(f) >= 0) continue;
+          var fol = state.line[f];
+          if (BR.circleHit(fol.x, fol.y, cfg.FOLLOWER_R, ohb.x, ohb.y, ohb.r * 0.85)) {
+            shedIdx.push(f);
+            e.taken = true;
+            state.stats.shed += 1;
+            pushEvent(state, 'shed', fol.x, fol.y, '-1', 1);
+            break;
+          }
+        }
+      }
+      if (shedIdx.length > 0) {
+        shedIdx.sort(function (a, b) { return b - a; });
+        shedIdx.forEach(function (idx) { state.line.splice(idx, 1); });
+        updateFollowers(state);
+      }
+    }
+
+    // Near miss: obstacle slips past the head inside the near band.
+    for (i = 0; i < state.entities.length; i++) {
+      e = state.entities[i];
+      if (!e || e.type !== 'obstacle' || e._nearDone) continue;
+      if (prevY < e.y && p.y >= e.y) {
+        e._nearDone = true;
+        if (e.taken) continue; // it hit (or claimed a follower): no WAH
+        var nhb = BR.entityHitbox(e);
+        var lateral = Math.abs(e.x - p.x);
+        var hitDist = nhb.r + cfg.HEAD_R;
+        if (lateral > hitDist && lateral <= hitDist + cfg.NEAR_BAND) {
+          p.nearCombo += 1;
+          if (p.nearCombo > p.bestCombo) p.bestCombo = p.nearCombo;
+          state._comboT = cfg.COMBO_WINDOW;
+          state.stats.nearMisses += 1;
+          p.coins += p.nearCombo;
+          pushEvent(state, 'nearmiss', e.x, e.y, '', p.nearCombo);
+          if (p.nearCombo >= 2) {
+            pushEvent(state, 'wah', p.x, p.y, 'WAH! x' + p.nearCombo, p.nearCombo);
+          }
+        }
+      }
+    }
+  }
+
+  function prune(state) {
+    var p = state.player;
+    var keepBehind = Math.max(1000, state.line.length * C().DANCER_SPACING + 400);
+    state.entities = state.entities.filter(function (e) {
+      if (!e) return false;
+      if (e.taken && e.y < p.y - 350) return false;
+      return e.y > p.y - keepBehind;
+    });
+    var head = state.trail[state.trail.length - 1];
+    if (head && state.trail.length > 760) {
+      var minD = head.d - 3400;
+      var cut = 0;
+      while (cut < state.trail.length - 2 && state.trail[cut].d < minD) cut++;
+      if (cut > 0) state.trail.splice(0, cut);
+    }
+  }
+
+  function substep(state, dt, input) {
+    var cfg = C();
+    var p = state.player;
+    state.time += dt;
+
+    if (p.invuln > 0) p.invuln = Math.max(0, p.invuln - dt);
+    if (p.magnetT > 0) p.magnetT = Math.max(0, p.magnetT - dt);
+    if (p.djT > 0) p.djT = Math.max(0, p.djT - dt);
+    if (state._venueEaseT > 0) state._venueEaseT = Math.max(0, state._venueEaseT - dt);
+    if (state._hitSlowT > 0) state._hitSlowT = Math.max(0, state._hitSlowT - dt);
+    if (state._comboT > 0) {
+      state._comboT -= dt;
+      if (state._comboT <= 0) p.nearCombo = 0;
+    }
+
+    // Speed eases toward its target: rest beats and venue breaths are
+    // felt as a settle, never a jolt.
+    var target = targetSpeed(state);
+    var rate = target > p.speed ? 55 : 260;
+    p.speed += clamp(target - p.speed, -rate * dt, rate * dt);
+
+    // Steering: keys steer directly; drag chases targetX with eased
+    // velocity (proportional gain + cap), so the head leans into the
+    // move instead of snapping or skating.
+    var steer = isNum(input.steer) ? clamp(input.steer, -1, 1) : 0;
+    var desiredVx = 0;
+    if (Math.abs(steer) > 0.01) {
+      desiredVx = steer * cfg.STEER_SPEED;
+    } else if (isNum(input.targetX)) {
+      var dxT = clamp(input.targetX, cfg.PLAYER_X_MIN, cfg.PLAYER_X_MAX) - p.x;
+      desiredVx = Math.abs(dxT) < 2
+        ? 0
+        : clamp(dxT * cfg.DRAG_GAIN, -cfg.DRAG_MAX_SPEED, cfg.DRAG_MAX_SPEED);
+    }
+    state._vx += (desiredVx - state._vx) * Math.min(1, cfg.STEER_EASE * dt);
+    p.x += state._vx * dt;
+    if (p.x < cfg.PLAYER_X_MIN) { p.x = cfg.PLAYER_X_MIN; if (state._vx < 0) state._vx = 0; }
+    if (p.x > cfg.PLAYER_X_MAX) { p.x = cfg.PLAYER_X_MAX; if (state._vx > 0) state._vx = 0; }
+
+    var prevY = p.y;
+    p.y += p.speed * dt;
+
+    // Record the exact head path for the conga line.
+    var last = state.trail[state.trail.length - 1];
+    var tdx = p.x - last.x;
+    var tdy = p.y - last.y;
+    var seg = Math.sqrt(tdx * tdx + tdy * tdy);
+    if (seg >= cfg.TRAIL_STEP) {
+      state.trail.push({ x: p.x, y: p.y, d: last.d + seg });
+    }
+    updateFollowers(state);
+
+    interactions(state, prevY);
+    if (state.mode !== 'playing') return;
+
+    // Mood is the clock. Paused and floored during the tutorial minute.
+    if (isGrace(state)) {
+      if (p.mood < 50) p.mood = 50;
+    } else {
+      p.mood -= cfg.MOOD_DRAIN * dt;
+      if (p.mood <= 0) {
+        p.mood = 0;
+        endRun(state, 'mood');
+        return;
+      }
+    }
+
+    if (state.tutorial.active && state.time >= cfg.TUTORIAL_GRACE_T) {
+      state.tutorial.active = false;
+      state.tutorial.done = true;
+    }
+
+    state._pruneT += dt;
+    if (state._pruneT >= 1) {
+      state._pruneT = 0;
+      prune(state);
+    }
+  }
+
+  // Advance the simulation. Only 'playing' runs the world; 'revive'
+  // counts down to game over. Large dt is substepped so collisions
+  // and the recorded path stay honest at any frame rate.
+  BR.stepGame = function (state, dt, input) {
+    if (!state || !isNum(dt) || dt <= 0) return state;
+    input = input || {};
+
+    if (state.mode === 'revive') {
+      state.reviveT -= dt;
+      if (state.reviveT <= 0) {
+        state.reviveT = 0;
+        state.mode = 'over';
+        pushEvent(state, 'over', state.player.x, state.player.y,
+          state.overReason || '', state.player.banked);
+      }
+      return state;
+    }
+    if (state.mode !== 'playing') return state;
+
+    dt = Math.min(dt, 5);
+    var startY = state.player.y;
+    if (typeof BR.spawnAhead === 'function') BR.spawnAhead(state);
+
+    var steps = Math.max(1, Math.ceil(dt / (1 / 60)));
+    var h = dt / steps;
+    for (var i = 0; i < steps && state.mode === 'playing'; i++) {
+      substep(state, h, input);
+    }
+
+    if (state.mode === 'playing' && state.player.y - startY > 500 &&
+        typeof BR.spawnAhead === 'function') {
+      BR.spawnAhead(state);
+    }
+    updateCoach(state, true);
+    return state;
+  };
+})(globalThis.BR);
+if (typeof module !== 'undefined' && module.exports) module.exports = globalThis.BR;
+
+
+/* ===== particles.js ===== */
+// Baraat Run — particles.js
+// Pooled screen-space particles (cap 140, zero steady-state allocation).
+// Bazaar Pop colours; chilli is reserved for the splash/hazard burst only.
+// Reduced motion: far fewer, slower particles and no firework flash.
+globalThis.BR = globalThis.BR || {};
+(function (BR) {
+  'use strict';
+
+  var CAP = 140;
+
+  // Bazaar Pop defaults; overridden by BR.CONFIG.COLORS when config.js ran first.
+  var FALLBACK = {
+    marigold: '#FFB627', chilli: '#E4572E', cream: '#FFF3D6',
+    teal: '#0E7C7B', indigo: '#1D3557', pink: '#EF476F'
+  };
+  function col(name) {
+    var c = BR.CONFIG && BR.CONFIG.COLORS;
+    return (c && c[name]) || FALLBACK[name];
+  }
+
+  // shape: 0 dot, 1 petal (ellipse), 2 confetti rect, 3 coin, 4 heart, 5 droplet
+  var KINDS = {
+    petal:    { n: 14, sp: [40, 190],  life: [0.7, 1.3], size: [4, 8],   grav: 260, drag: 1.6, up: -150, shape: 1,
+                colors: ['marigold', 'pink', 'cream', 'marigold'] },
+    firework: { n: 30, sp: [120, 340], life: [0.6, 1.15], size: [2.5, 5], grav: 300, drag: 1.1, up: 0,   shape: 0,
+                colors: ['marigold', 'teal', 'pink', 'cream'] },
+    coin:     { n: 11, sp: [30, 150],  life: [0.55, 0.95], size: [4, 7],  grav: 520, drag: 0.6, up: -260, shape: 3,
+                colors: ['marigold', 'marigold', 'cream'] },
+    splash:   { n: 13, sp: [60, 230],  life: [0.4, 0.8],  size: [3, 6],   grav: 640, drag: 0.8, up: -190, shape: 5,
+                colors: ['teal', 'teal', 'cream', 'chilli'] },
+    confetti: { n: 26, sp: [60, 260],  life: [0.9, 1.6],  size: [4, 7],   grav: 340, drag: 1.9, up: -300, shape: 2,
+                colors: ['marigold', 'teal', 'pink', 'cream'] },
+    heart:    { n: 8,  sp: [15, 70],   life: [0.9, 1.5],  size: [5, 9],   grav: -70, drag: 1.4, up: -90,  shape: 4,
+                colors: ['pink', 'pink', 'marigold'] }
+  };
+
+  function rand(a, b) { return a + Math.random() * (b - a); }
+
+  BR.createParticles = function (reducedMotion) {
+    var items = new Array(CAP);
+    for (var i = 0; i < CAP; i++) {
+      items[i] = {
+        active: false, x: 0, y: 0, vx: 0, vy: 0,
+        life: 0, maxLife: 1, size: 4, rot: 0, vr: 0,
+        color: '#FFF3D6', shape: 0, grav: 0, drag: 0, phase: 0
+      };
+    }
+    return { items: items, cap: CAP, cursor: 0, reduced: !!reducedMotion, alive: 0 };
+  };
+
+  // Spawn a burst at screen-space (sx, sy). Reuses pool slots ring-fashion,
+  // overwriting the oldest particles when full — never allocates.
+  BR.burst = function (pool, sx, sy, kind) {
+    if (!pool || !pool.items) return;
+    var spec = KINDS[kind] || KINDS.petal;
+    var reduced = !!pool.reduced;
+    var n = spec.n;
+    if (reduced) n = kind === 'firework' ? 6 : Math.max(2, Math.round(n * 0.3));
+    var speedScale = reduced ? 0.5 : 1;
+
+    for (var i = 0; i < n; i++) {
+      var p = pool.items[pool.cursor];
+      pool.cursor = (pool.cursor + 1) % pool.cap;
+      if (!p.active) pool.alive++;
+
+      var ang = Math.random() * Math.PI * 2;
+      var sp = rand(spec.sp[0], spec.sp[1]) * speedScale;
+      p.active = true;
+      p.x = sx + rand(-4, 4);
+      p.y = sy + rand(-4, 4);
+      p.vx = Math.cos(ang) * sp;
+      p.vy = Math.sin(ang) * sp * 0.8 + spec.up * speedScale * rand(0.6, 1.1);
+      p.maxLife = rand(spec.life[0], spec.life[1]);
+      p.life = p.maxLife;
+      p.size = rand(spec.size[0], spec.size[1]) * (reduced ? 0.85 : 1);
+      p.rot = Math.random() * Math.PI * 2;
+      p.vr = rand(-7, 7) * (reduced ? 0.4 : 1);
+      p.shape = spec.shape;
+      p.grav = spec.grav;
+      p.drag = spec.drag;
+      p.phase = Math.random() * Math.PI * 2;
+      // Reduced-motion fireworks: no bright cream flash core.
+      var ci = (Math.random() * spec.colors.length) | 0;
+      var cname = spec.colors[ci];
+      if (reduced && kind === 'firework' && cname === 'cream') cname = 'teal';
+      p.color = col(cname);
+    }
+  };
+
+  BR.updateParticles = function (pool, dt) {
+    if (!pool || !pool.items || !(dt > 0)) return;
+    if (dt > 0.05) dt = 0.05;
+    var items = pool.items;
+    for (var i = 0; i < pool.cap; i++) {
+      var p = items[i];
+      if (!p.active) continue;
+      p.life -= dt;
+      if (p.life <= 0) { p.active = false; pool.alive--; continue; }
+      var d = 1 - p.drag * dt;
+      if (d < 0) d = 0;
+      p.vx *= d;
+      p.vy = p.vy * d + p.grav * dt;
+      // Gentle flutter for petals/confetti/hearts so they don't fall like rocks.
+      if (p.shape === 1 || p.shape === 2 || p.shape === 4) {
+        p.phase += dt * 9;
+        p.x += Math.sin(p.phase) * 34 * dt;
+      }
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.rot += p.vr * dt;
+    }
+  };
+
+  BR.drawParticles = function (ctx, pool) {
+    if (!ctx || !pool || !pool.items) return;
+    var items = pool.items;
+    for (var i = 0; i < pool.cap; i++) {
+      var p = items[i];
+      if (!p.active) continue;
+      var t = p.life / p.maxLife;
+      // Fade out over the last 60% of life; full strength at birth.
+      ctx.globalAlpha = t < 0.6 ? t / 0.6 : 1;
+      ctx.fillStyle = p.color;
+      var s = p.size;
+      if (p.shape === 0 || p.shape === 5) {
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, s * (0.5 + 0.5 * t), 0, Math.PI * 2);
+        ctx.fill();
+      } else if (p.shape === 3) { // coin: disc + darker inner ring
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, s, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(146,90,0,0.55)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, s * 0.62, 0, Math.PI * 2);
+        ctx.stroke();
+      } else if (p.shape === 1) { // petal
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.rot);
+        ctx.beginPath();
+        if (typeof ctx.ellipse === 'function') ctx.ellipse(0, 0, s, s * 0.55, 0, 0, Math.PI * 2);
+        else ctx.arc(0, 0, s * 0.8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      } else if (p.shape === 2) { // confetti rect, flips via cos(rot)
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.rot);
+        var w = s * 1.5, h = s * 0.7 * Math.abs(Math.cos(p.rot * 1.7)) + 1;
+        ctx.fillRect(-w / 2, -h / 2, w, h);
+        ctx.restore();
+      } else { // heart
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(Math.sin(p.phase) * 0.25);
+        ctx.beginPath();
+        ctx.moveTo(0, s * 0.9);
+        ctx.bezierCurveTo(-s * 1.3, -s * 0.1, -s * 0.6, -s * 1.1, 0, -s * 0.35);
+        ctx.bezierCurveTo(s * 0.6, -s * 1.1, s * 1.3, -s * 0.1, 0, s * 0.9);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+    ctx.globalAlpha = 1;
+  };
+})(globalThis.BR);
+
+if (typeof module !== 'undefined' && module.exports) module.exports = globalThis.BR;
+
+
+/* ===== audio.js ===== */
+// Baraat Run — audio.js
+// WebAudio synth only, zero audio files. Lazy AudioContext on ensure()
+// (call it from the first tap). Complete no-op where AudioContext is
+// unavailable (Node tests) and every entry point is try/catch guarded.
+// Mix: music + sfx buses -> master gain -> compressor -> destination.
+// The dhol loop is scheduled with lookahead from update(state, dt) and
+// gains layers as the dancer line grows (adaptive vertical layers).
+globalThis.BR = globalThis.BR || {};
+(function (BR) {
+  'use strict';
+
+  // C major pentatonic ladder for manjira / coin arpeggios (semitones).
+  var SCALE = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24];
+  function note(base, step) {
+    var s = SCALE[Math.max(0, Math.min(SCALE.length - 1, step | 0))];
+    return base * Math.pow(2, s / 12);
+  }
+  function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+  function jitter(amt) { return 1 + (Math.random() * 2 - 1) * amt; }
+
+  BR.createAudio = function () {
+    var ctx = null, master = null, musicBus = null, sfxBus = null, noiseBuf = null;
+    var nextStepTime = 0, step = 0, wasPlaying = false;
+    var joinStreak = 0, lastJoinAt = -10;
+
+    var api = {
+      muted: false,
+      ensure: ensure, setMuted: setMuted, play: play, update: update
+    };
+
+    function ensure() {
+      try {
+        if (!ctx) {
+          var AC = globalThis.AudioContext || globalThis.webkitAudioContext;
+          if (!AC) return false;
+          ctx = new AC();
+          master = ctx.createGain();
+          master.gain.value = api.muted ? 0 : 0.9;
+          var tail = master;
+          if (typeof ctx.createDynamicsCompressor === 'function') {
+            var comp = ctx.createDynamicsCompressor();
+            comp.threshold.value = -14;
+            comp.knee.value = 24;
+            comp.ratio.value = 8;
+            comp.attack.value = 0.003;
+            comp.release.value = 0.24;
+            master.connect(comp);
+            tail = comp;
+          }
+          tail.connect(ctx.destination);
+          musicBus = ctx.createGain(); musicBus.gain.value = 0.8; musicBus.connect(master);
+          sfxBus = ctx.createGain(); sfxBus.gain.value = 1.0; sfxBus.connect(master);
+          // One shared white-noise buffer for ticks, crowd, pops, splashes.
+          var len = Math.floor(ctx.sampleRate * 1.2);
+          noiseBuf = ctx.createBuffer(1, len, ctx.sampleRate);
+          var data = noiseBuf.getChannelData(0);
+          for (var i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+        }
+        if (ctx.state === 'suspended' && ctx.resume) ctx.resume();
+        return true;
+      } catch (e) { return false; }
+    }
+
+    function setMuted(m) {
+      try {
+        api.muted = !!m;
+        if (ctx && master) {
+          var t = ctx.currentTime;
+          master.gain.cancelScheduledValues(t);
+          master.gain.setTargetAtTime(api.muted ? 0 : 0.9, t, 0.03);
+        }
+      } catch (e) { /* no-op */ }
+    }
+
+    // ---- synth primitives (all assume ctx exists; callers guard) ----
+    function tone(bus, type, f0, f1, at, dur, vol, attack) {
+      var o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = type;
+      o.frequency.setValueAtTime(Math.max(20, f0), at);
+      if (f1 && f1 !== f0) o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), at + dur);
+      g.gain.setValueAtTime(0.0001, at);
+      g.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol), at + (attack || 0.005));
+      g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+      o.connect(g); g.connect(bus);
+      o.start(at); o.stop(at + dur + 0.05);
+    }
+
+    function noise(bus, at, dur, vol, filterType, f0, f1, q) {
+      var src = ctx.createBufferSource(); src.buffer = noiseBuf; src.loop = true;
+      var flt = ctx.createBiquadFilter();
+      flt.type = filterType || 'bandpass';
+      flt.frequency.setValueAtTime(f0 || 1200, at);
+      if (f1 && f1 !== f0) flt.frequency.exponentialRampToValueAtTime(Math.max(40, f1), at + dur);
+      flt.Q.value = q || 0.9;
+      var g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, at);
+      g.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol), at + Math.min(0.03, dur * 0.3));
+      g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+      src.connect(flt); flt.connect(g); g.connect(bus);
+      src.start(at, Math.random() * 0.8); src.stop(at + dur + 0.05);
+    }
+
+    // Dhol: deep sine-drop kick + a skin slap of lowpassed noise.
+    function dhol(at, vol, deep) {
+      tone(musicBus, 'sine', deep ? 165 : 140, 52, at, 0.24, vol * jitter(0.08));
+      noise(musicBus, at, 0.06, vol * 0.35, 'lowpass', 900, 300, 0.7);
+    }
+    // Tabla-ish tick: short pitched ping + click.
+    function tabla(at, vol, hi) {
+      tone(musicBus, 'sine', (hi ? 880 : 660) * jitter(0.02), hi ? 620 : 470, at, 0.09, vol);
+      noise(musicBus, at, 0.03, vol * 0.5, 'highpass', 3500, null, 0.7);
+    }
+    // Manjira: bright metallic partials, fast decay.
+    function manjira(bus, at, freq, vol) {
+      tone(bus, 'square', freq, freq * 0.995, at, 0.22, vol * 0.35);
+      tone(bus, 'sine', freq * 2.76, freq * 2.7, at, 0.16, vol * 0.5);
+      tone(bus, 'sine', freq * 4.1, freq * 4.0, at, 0.09, vol * 0.25);
+    }
+    function clap(at, vol) {
+      for (var i = 0; i < 3; i++) noise(musicBus, at + i * 0.012, 0.07, vol, 'bandpass', 1600, 1100, 1.6);
+    }
+    function duckMusic(at, depth, dur) {
+      try {
+        musicBus.gain.cancelScheduledValues(at);
+        musicBus.gain.setTargetAtTime(0.8 * depth, at, 0.02);
+        musicBus.gain.setTargetAtTime(0.8, at + dur, 0.18);
+      } catch (e) { /* no-op */ }
+    }
+
+    // ---- one-shot sounds ----
+    function play(name, opt) {
+      try {
+        if (!ctx || api.muted) return;
+        if (ctx.state === 'suspended' && ctx.resume) ctx.resume();
+        var o = (opt && typeof opt === 'object') ? opt : { amount: opt };
+        var now = ctx.currentTime;
+        var amount = +o.amount || 0;
+        var combo = +o.combo || 0;
+
+        switch (name) {
+          case 'click':
+            tone(sfxBus, 'sine', 620, 440, now, 0.07, 0.16);
+            noise(sfxBus, now, 0.025, 0.05, 'highpass', 2500, null, 0.7);
+            break;
+
+          case 'join': {
+            // Manjira ladder: rises with combo / line, and with rapid joins.
+            if (now - lastJoinAt > 1.4) joinStreak = 0;
+            lastJoinAt = now;
+            var rung = Math.max(combo, Math.floor((+o.line || 0) / 2), joinStreak);
+            joinStreak = Math.min(joinStreak + 1, SCALE.length - 1);
+            manjira(sfxBus, now, note(1568, rung), 0.16);
+            tone(sfxBus, 'sine', note(523, rung) * 0.5, note(523, rung), now, 0.14, 0.12);
+            break;
+          }
+
+          case 'pickup': case 'coin': {
+            if (o.kind === 'chai') {
+              tone(sfxBus, 'triangle', 392, 392, now, 0.16, 0.2);
+              tone(sfxBus, 'triangle', 587, 587, now + 0.09, 0.24, 0.2);
+              noise(sfxBus, now, 0.3, 0.03, 'bandpass', 900, 1600, 2); // steam hiss
+            } else if (o.kind === 'dj') {
+              tone(sfxBus, 'sawtooth', 98, 196, now, 0.4, 0.16);
+              tone(sfxBus, 'sine', 49, 98, now, 0.4, 0.22);
+              manjira(sfxBus, now + 0.12, 2093, 0.12);
+            } else { // garland / generic: two-note chime
+              manjira(sfxBus, now, 1760, 0.13);
+              manjira(sfxBus, now + 0.08, 2637, 0.13);
+            }
+            break;
+          }
+
+          case 'hit': case 'shed': {
+            // Soft thud + dancers scattering — never a harsh buzzer.
+            duckMusic(now, 0.45, 0.25);
+            tone(sfxBus, 'sine', 150, 54, now, 0.28, 0.42);
+            noise(sfxBus, now, 0.22, 0.14, 'lowpass', 1400, 240, 0.8);
+            var shed = clamp(amount || 2, 1, 4);
+            for (var i = 0; i < shed; i++) {
+              tone(sfxBus, 'triangle', note(784, 5 - i) * jitter(0.03), note(784, 3 - i),
+                   now + 0.05 + i * 0.07, 0.16, 0.07);
+            }
+            break;
+          }
+
+          case 'wah': case 'nearmiss': {
+            // Rising cheer blip, brighter with combo.
+            var c = clamp(combo || amount || 2, 1, 10);
+            var f = 520 + c * 45;
+            tone(sfxBus, 'triangle', f, f * 1.6, now, 0.22, 0.18);
+            tone(sfxBus, 'sine', f * 2, f * 3.1, now + 0.02, 0.18, 0.06);
+            noise(sfxBus, now, 0.24, 0.05 + c * 0.006, 'bandpass', 800, 1900, 1.4);
+            break;
+          }
+
+          case 'bank': case 'venue': {
+            // Crowd "ho!" swell + coin arpeggio + firework pops.
+            duckMusic(now, 0.35, 0.7);
+            var big = name === 'venue' || amount >= 15;
+            noise(sfxBus, now, 0.85, 0.34, 'bandpass', 520, 1050, 1.1);
+            noise(sfxBus, now + 0.05, 0.7, 0.2, 'bandpass', 780, 1400, 1.6);
+            for (var v = 0; v < 5; v++) { // detuned voice-ish "ho" blips
+              var vf = (300 + Math.random() * 220);
+              tone(sfxBus, 'sawtooth', vf * 0.8, vf * 1.25, now + v * 0.045, 0.34, 0.028, 0.07);
+            }
+            var coins = clamp(4 + Math.floor(amount / 4), 4, 9);
+            for (var k = 0; k < coins; k++) {
+              manjira(sfxBus, now + 0.08 + k * 0.07, note(1568, k + 2), 0.15);
+            }
+            var pops = big ? 4 : 2;
+            for (var pIdx = 0; pIdx < pops; pIdx++) {
+              var pt = now + 0.25 + pIdx * 0.22 + Math.random() * 0.08;
+              tone(sfxBus, 'sine', 120, 42, pt, 0.3, 0.3);
+              noise(sfxBus, pt, 0.4, 0.16, 'highpass', 2200, 900, 0.7);
+            }
+            joinStreak = 0;
+            break;
+          }
+
+          case 'revive': {
+            for (var r = 0; r < 5; r++) {
+              tone(sfxBus, 'triangle', note(523, r * 2), note(523, r * 2), now + r * 0.08, 0.3, 0.16);
+            }
+            manjira(sfxBus, now + 0.4, 2637, 0.16);
+            noise(sfxBus, now, 0.6, 0.12, 'bandpass', 600, 1300, 1.2);
+            break;
+          }
+
+          case 'over': {
+            // Gentle descending pratfall — funny, not punishing.
+            duckMusic(now, 0.2, 1.2);
+            var seq = [392, 330, 262, 196];
+            for (var s = 0; s < seq.length; s++) {
+              tone(sfxBus, 'triangle', seq[s], seq[s] * (s === 3 ? 0.82 : 0.97),
+                   now + s * 0.19, s === 3 ? 0.55 : 0.24, 0.18, 0.01);
+            }
+            tone(sfxBus, 'sine', 130, 48, now + 0.78, 0.35, 0.3); // soft landing thud
+            noise(sfxBus, now + 0.78, 0.25, 0.08, 'lowpass', 900, 200, 0.8);
+            joinStreak = 0;
+            break;
+          }
+
+          default: break; // unknown names are silently ignored
+        }
+      } catch (e) { /* audio must never break the game */ }
+    }
+
+    // ---- dhol loop scheduler ----
+    // 16-step bar. Layers unlock with line length:
+    //   always: dhol groove · >=1: tabla ticks · >=10: manjira + slaps
+    //   >=20: tumbi pluck riff + crowd claps. Tempo eases up with intensity.
+    var DHOL = [1, 0, 0, 1, 0, 0, 1, 0, 1, 0, 0, 1, 0, 1, 0, 0];
+    var TABLA = [0, 0, 1, 0, 0, 1, 0, 1, 0, 0, 1, 0, 0, 1, 0, 1];
+    var RIFF = [0, -1, 2, -1, 4, -1, 2, -1, 0, -1, 2, -1, 7, -1, 4, 2];
+
+    function lineLength(state) {
+      try {
+        if (state && state.line && typeof state.line.length === 'number') return state.line.length;
+        var p = state && state.player;
+        if (p) {
+          if (typeof p.lineLength === 'number') return p.lineLength;
+          if (p.line && typeof p.line.length === 'number') return p.line.length;
+        }
+      } catch (e) { /* fall through */ }
+      return 0;
+    }
+
+    function scheduleStep(s, at, line) {
+      var vol = 0.5 + clamp(line / 30, 0, 1) * 0.22;
+      if (DHOL[s]) dhol(at, vol * (s % 8 === 0 ? 1 : 0.78), s % 8 === 0);
+      if (line >= 1 && TABLA[s]) tabla(at, 0.13, s % 4 === 2);
+      if (line >= 10) {
+        if (s % 2 === 0) manjira(musicBus, at, s % 4 === 0 ? 2093 : 2637, 0.045);
+        if (s === 7 || s === 15) dhol(at, vol * 0.5, false); // extra slap fill
+      }
+      if (line >= 20) {
+        if (s === 4 || s === 12) clap(at, 0.1);
+        if (RIFF[s] >= 0) {
+          tone(musicBus, 'triangle', note(659, RIFF[s]), note(659, RIFF[s]) * 0.99, at, 0.16, 0.09);
+        }
+      }
+    }
+
+    function update(state, dt) {
+      try {
+        if (!ctx || api.muted) { wasPlaying = false; return; }
+        var playing = !!(state && state.mode === 'playing');
+        if (!playing) { wasPlaying = false; return; }
+        var now = ctx.currentTime;
+        if (!wasPlaying || nextStepTime < now - 0.25) {
+          nextStepTime = now + 0.06;
+          step = 0;
+          wasPlaying = true;
+        }
+        var line = lineLength(state);
+        var bpm = 126 + clamp(line / 30, 0, 1) * 14;
+        var stepDur = 60 / bpm / 4; // 16th notes
+        var guard = 0;
+        while (nextStepTime < now + 0.14 && guard++ < 32) {
+          scheduleStep(step % 16, nextStepTime, line);
+          nextStepTime += stepDur;
+          step++;
+        }
+      } catch (e) { /* no-op */ }
+    }
+
+    return api;
+  };
+})(globalThis.BR);
+
+if (typeof module !== 'undefined' && module.exports) module.exports = globalThis.BR;
+
+
+/* ===== render.js ===== */
+// Baraat Run — render.js (Art/UI)
+// All canvas-drawn, no images/fonts. Logical 540x960; main.js scales the ctx.
+// Bazaar Pop: marigold = reward, chilli = HAZARD ONLY, cream, teal, indigo.
+(function () {
+  'use strict';
+  var BR = (globalThis.BR = globalThis.BR || {});
+
+  var W = 540, H = 960, STREET_L = 46, STREET_R = 494, PLAYER_Y = 700;
+  var FONT = 'system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",sans-serif';
+  var SKIN = ['#8D5524', '#A9713F', '#C68642', '#E0AC69', '#6B4423'];
+  var FALLBACK_PALETTE = ['#0E7C7B', '#FFB627', '#7C4DBD', '#EF476F', '#118AB2', '#06A77D', '#E84393', '#4361EE'];
+
+  function colors() {
+    var c = (BR.CONFIG && BR.CONFIG.COLORS) || {};
+    return {
+      marigold: c.marigold || '#FFB627',
+      chilli: c.chilli || '#E4572E',
+      cream: c.cream || '#FFF3D6',
+      teal: c.teal || '#0E7C7B',
+      indigo: c.indigo || '#1D3557',
+      ink: c.ink || '#16233B',
+      pink: c.pink || '#EF476F',
+      road: c.street || c.road || '#F4E3C1',
+      roadDark: c.streetEdge || c.roadDark || '#E8CF9F'
+    };
+  }
+  function palette() {
+    var p = BR.CONFIG && BR.CONFIG.PALETTE;
+    return (p && p.length) ? p : FALLBACK_PALETTE;
+  }
+  function num(v, d) { return (typeof v === 'number' && isFinite(v)) ? v : d; }
+  function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
+  function hash(n) { var x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); }
+  function font(weight, size) { return weight + ' ' + Math.round(size) + 'px ' + FONT; }
+
+  function measure(ctx, s, size) {
+    try {
+      var m = ctx.measureText(s);
+      if (m && typeof m.width === 'number' && m.width > 0) return m.width;
+    } catch (e) { /* stub ctx */ }
+    return String(s).length * size * 0.58;
+  }
+  // Set font, shrinking until text fits maxW. Returns chosen size.
+  function fitFont(ctx, s, maxW, weight, size) {
+    var sz = size;
+    ctx.font = font(weight, sz);
+    while (sz > 11 && measure(ctx, s, sz) > maxW) { sz -= 2; ctx.font = font(weight, sz); }
+    return sz;
+  }
+  function text(ctx, s, x, y, fill, weight, size, align, maxW) {
+    ctx.fillStyle = fill;
+    ctx.textAlign = align || 'center';
+    ctx.textBaseline = 'middle';
+    if (maxW) fitFont(ctx, s, maxW, weight, size); else ctx.font = font(weight, size);
+    ctx.fillText(String(s), x, y);
+  }
+  function rr(ctx, x, y, w, h, r) {
+    r = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+  function circle(ctx, x, y, r, fill) {
+    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
+    if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+  }
+  function ellipse(ctx, x, y, rx, ry, fill, rot) {
+    ctx.beginPath(); ctx.ellipse(x, y, rx, ry, rot || 0, 0, Math.PI * 2);
+    if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+  }
+  function line(ctx, x1, y1, x2, y2, stroke, w) {
+    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2);
+    ctx.strokeStyle = stroke; ctx.lineWidth = w; ctx.lineCap = 'round'; ctx.stroke();
+  }
+  function shadow(ctx, x, y, rx, ry) {
+    ctx.save(); ctx.globalAlpha = 0.28;
+    ellipse(ctx, x, y, rx, ry, '#0B1526');
+    ctx.restore();
+  }
+  function heart(ctx, x, y, s, fill) {
+    ctx.beginPath();
+    ctx.moveTo(x, y + s * 0.85);
+    ctx.bezierCurveTo(x - s * 1.25, y + s * 0.1, x - s * 0.72, y - s * 0.95, x, y - s * 0.32);
+    ctx.bezierCurveTo(x + s * 0.72, y - s * 0.95, x + s * 1.25, y + s * 0.1, x, y + s * 0.85);
+    ctx.closePath(); ctx.fillStyle = fill; ctx.fill();
+  }
+  function flower(ctx, x, y, r, petal, centre) {
+    for (var i = 0; i < 5; i++) {
+      var a = (i / 5) * Math.PI * 2;
+      circle(ctx, x + Math.cos(a) * r * 0.62, y + Math.sin(a) * r * 0.62, r * 0.58, petal);
+    }
+    circle(ctx, x, y, r * 0.42, centre);
+  }
+  function note(ctx, x, y, s, fill) { // musical note, drawn
+    ellipse(ctx, x, y, s * 0.62, s * 0.46, fill, -0.35);
+    line(ctx, x + s * 0.55, y - s * 0.1, x + s * 0.55, y - s * 1.7, fill, Math.max(2, s * 0.22));
+    ctx.beginPath();
+    ctx.moveTo(x + s * 0.55, y - s * 1.7);
+    ctx.quadraticCurveTo(x + s * 1.25, y - s * 1.45, x + s * 1.05, y - s * 0.75);
+    ctx.quadraticCurveTo(x + s * 0.85, y - s * 1.15, x + s * 0.55, y - s * 1.2);
+    ctx.closePath(); ctx.fillStyle = fill; ctx.fill();
+  }
+
+  // ---------------------------------------------------------------- buttons
+  // Single source of truth: uiButtons() returns these rects and render()
+  // draws exactly these rects.
+  function buttonRects(state, save) {
+    var mode = (state && state.mode) || 'ready';
+    var muted = !!(save && save.muted);
+    if (state && state.showHowTo) {
+      return [{ id: 'closeHowto', x: 140, y: 712, w: 260, h: 68, label: 'GOT IT!' }];
+    }
+    if (mode === 'ready') {
+      return [
+        { id: 'start', x: 80, y: 788, w: 380, h: 88, label: 'TAP TO RUN' },
+        { id: 'howto', x: 80, y: 890, w: 184, h: 50, label: 'HOW TO PLAY' },
+        { id: 'mute', x: 276, y: 890, w: 184, h: 50, label: muted ? 'SOUND: OFF' : 'SOUND: ON' }
+      ];
+    }
+    if (mode === 'revive') {
+      return [
+        { id: 'revive', x: 105, y: 516, w: 330, h: 80, label: 'REVIVE' },
+        { id: 'skip', x: 175, y: 612, w: 190, h: 52, label: 'No thanks' },
+        { id: 'mute', x: 472, y: 16, w: 52, h: 52, label: 'Mute' }
+      ];
+    }
+    if (mode === 'over') {
+      return [
+        { id: 'again', x: 85, y: 688, w: 370, h: 88, label: 'RUN AGAIN' },
+        { id: 'howto', x: 170, y: 796, w: 200, h: 50, label: 'HOW TO PLAY' },
+        { id: 'mute', x: 472, y: 16, w: 52, h: 52, label: 'Mute' }
+      ];
+    }
+    // playing
+    return [{ id: 'mute', x: 472, y: 16, w: 52, h: 52, label: 'Mute' }];
+  }
+  var lastMuted = false;
+  BR.uiButtons = function (state, view) {
+    var save = (view && view.save) || { muted: lastMuted };
+    // main may not pass save via view; muted label is cosmetic, rect is what matters.
+    return buttonRects(state || {}, save).map(function (b) {
+      return { id: b.id, x: b.x, y: b.y, w: b.w, h: b.h, label: b.label };
+    });
+  };
+  function findBtn(btns, id) {
+    for (var i = 0; i < btns.length; i++) if (btns[i].id === id) return btns[i];
+    return null;
+  }
+  function drawButton(ctx, C, b, style, sub, t) {
+    if (!b) return;
+    var primary = style === 'primary';
+    // soft drop shadow (decoration under the exact rect)
+    ctx.save(); ctx.globalAlpha = 0.35;
+    rr(ctx, b.x, b.y + 6, b.w, b.h, Math.min(26, b.h / 2)); ctx.fillStyle = '#0B1526'; ctx.fill();
+    ctx.restore();
+    rr(ctx, b.x, b.y, b.w, b.h, Math.min(26, b.h / 2));
+    ctx.fillStyle = primary ? C.marigold : (style === 'ghost' ? 'rgba(29,53,87,0.55)' : C.indigo);
+    ctx.fill();
+    ctx.lineWidth = primary ? 4 : 3;
+    ctx.strokeStyle = primary ? C.cream : 'rgba(255,243,214,0.85)';
+    ctx.stroke();
+    if (primary) { // inner sheen, kept inside the rect
+      ctx.save(); ctx.globalAlpha = 0.35;
+      rr(ctx, b.x + 8, b.y + 7, b.w - 16, b.h * 0.38, 18); ctx.fillStyle = '#FFFFFF'; ctx.fill();
+      ctx.restore();
+    }
+    var cy = b.y + b.h / 2 + (sub ? -11 : 1);
+    text(ctx, b.label, b.x + b.w / 2, cy, primary ? C.indigo : C.cream,
+      900, primary ? 36 : 21, 'center', b.w - 28);
+    if (sub) text(ctx, sub, b.x + b.w / 2, b.y + b.h / 2 + 24, primary ? C.indigo : C.cream, 700, 17, 'center', b.w - 28);
+    void t;
+  }
+  function drawMuteIcon(ctx, C, b, muted) {
+    if (!b) return;
+    ctx.save(); ctx.globalAlpha = 0.35;
+    rr(ctx, b.x, b.y + 5, b.w, b.h, 16); ctx.fillStyle = '#0B1526'; ctx.fill();
+    ctx.restore();
+    rr(ctx, b.x, b.y, b.w, b.h, 16); ctx.fillStyle = C.indigo; ctx.fill();
+    ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(255,243,214,0.85)'; ctx.stroke();
+    var cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+    // speaker
+    ctx.beginPath();
+    ctx.moveTo(cx - 13, cy - 5); ctx.lineTo(cx - 6, cy - 5); ctx.lineTo(cx + 3, cy - 13);
+    ctx.lineTo(cx + 3, cy + 13); ctx.lineTo(cx - 6, cy + 5); ctx.lineTo(cx - 13, cy + 5);
+    ctx.closePath(); ctx.fillStyle = C.cream; ctx.fill();
+    if (muted) {
+      line(ctx, cx + 8, cy - 8, cx + 17, cy + 8, C.marigold, 4);
+      line(ctx, cx + 17, cy - 8, cx + 8, cy + 8, C.marigold, 4);
+    } else {
+      ctx.beginPath(); ctx.arc(cx + 6, cy, 8, -0.9, 0.9);
+      ctx.strokeStyle = C.marigold; ctx.lineWidth = 3.5; ctx.lineCap = 'round'; ctx.stroke();
+      ctx.beginPath(); ctx.arc(cx + 6, cy, 14, -0.9, 0.9);
+      ctx.strokeStyle = C.marigold; ctx.lineWidth = 3.5; ctx.stroke();
+    }
+  }
+
+  // ---------------------------------------------------------------- street
+  var BUILDING = ['#175E63', '#27436B', '#5B3A6E', '#8A5A1E', '#1F6F5B', '#3D348B', '#7A4A2B', '#14555A'];
+  function drawStreet(ctx, C, scroll, t) {
+    ctx.fillStyle = C.indigo; ctx.fillRect(0, 0, W, H);
+    // road
+    ctx.fillStyle = C.road; ctx.fillRect(STREET_L, 0, STREET_R - STREET_L, H);
+    // subtle asphalt bands scrolling
+    var band = 240, off = ((scroll % band) + band) % band;
+    ctx.save(); ctx.globalAlpha = 0.45; ctx.fillStyle = C.roadDark;
+    for (var y = -band + off; y < H + band; y += band) ctx.fillRect(STREET_L, y, STREET_R - STREET_L, band / 2);
+    ctx.restore();
+    // sidewalks
+    ctx.fillStyle = C.roadDark;
+    ctx.fillRect(STREET_L, 0, 20, H); ctx.fillRect(STREET_R - 20, 0, 20, H);
+    ctx.save(); ctx.globalAlpha = 0.4; ctx.fillStyle = '#B99B5F';
+    var tileOff = ((scroll % 48) + 48) % 48;
+    for (var ty = -48 + tileOff; ty < H; ty += 48) {
+      ctx.fillRect(STREET_L, ty, 20, 3); ctx.fillRect(STREET_R - 20, ty, 20, 3);
+    }
+    ctx.restore();
+    // kerb lines
+    ctx.fillStyle = C.marigold;
+    ctx.fillRect(STREET_L + 20, 0, 4, H); ctx.fillRect(STREET_R - 24, 0, 4, H);
+    // lane dashes
+    ctx.save(); ctx.globalAlpha = 0.32; ctx.fillStyle = C.indigo;
+    var dashOff = ((scroll % 76) + 76) % 76;
+    [188, 352].forEach(function (lx) {
+      for (var dy = -76 + dashOff; dy < H; dy += 76) { rr(ctx, lx - 4, dy, 8, 42, 4); ctx.fill(); }
+    });
+    ctx.restore();
+    drawPetals(ctx, C, scroll);
+    drawBuildings(ctx, C, scroll, t);
+    drawBunting(ctx, C, scroll);
+  }
+  function drawPetals(ctx, C, scroll) {
+    var seg = 92, i, j;
+    var first = Math.floor((scroll - 300) / seg), last = Math.floor((scroll + 980) / seg);
+    var cols = [C.marigold, '#E8871E', C.pink, C.teal];
+    ctx.save();
+    for (i = first; i <= last; i++) {
+      for (j = 0; j < 4; j++) {
+        var hx = hash(i * 17 + j * 131), hy = hash(i * 29 + j * 57);
+        var x = 84 + hx * 372;
+        var sy = PLAYER_Y - ((i * seg + hy * seg) - scroll);
+        if (sy < -20 || sy > H + 20) continue;
+        ctx.globalAlpha = 0.55 + hash(i + j) * 0.4;
+        ellipse(ctx, x, sy, 5.5, 3.2, cols[Math.abs(i + j) % 4], hx * 3);
+      }
+    }
+    ctx.restore();
+  }
+  function drawBuildings(ctx, C, scroll, t) {
+    var seg = 168;
+    var first = Math.floor((scroll - 320) / seg), last = Math.floor((scroll + 1000) / seg);
+    for (var i = first; i <= last; i++) {
+      var sy = PLAYER_Y - (i * seg - scroll); // top edge of segment on screen
+      for (var side = 0; side < 2; side++) {
+        var x = side === 0 ? 0 : STREET_R;
+        var col = BUILDING[Math.abs(i * 3 + side * 5) % BUILDING.length];
+        ctx.fillStyle = col; ctx.fillRect(x, sy, STREET_L, seg);
+        // parapet
+        ctx.fillStyle = 'rgba(255,243,214,0.28)'; ctx.fillRect(x, sy, STREET_L, 7);
+        // lit windows
+        for (var r = 0; r < 3; r++) {
+          var lit = hash(i * 41 + side * 7 + r * 13) > 0.35;
+          ctx.fillStyle = lit ? '#FFD98A' : 'rgba(13,27,48,0.65)';
+          rr(ctx, x + 11, sy + 24 + r * 44, 24, 30, 5); ctx.fill();
+          ctx.fillStyle = 'rgba(29,53,87,0.55)';
+          ctx.fillRect(x + 21, sy + 24 + r * 44, 3, 30);
+        }
+        // striped awning poking over the kerb at the segment base
+        var aw = side === 0 ? STREET_L - 4 : STREET_R - 16;
+        for (var s = 0; s < 4; s++) {
+          ctx.fillStyle = s % 2 ? C.cream : C.teal;
+          ctx.beginPath();
+          var ax = aw + s * 6;
+          ctx.moveTo(ax, sy + seg - 26); ctx.lineTo(ax + 6, sy + seg - 26);
+          ctx.lineTo(ax + 9, sy + seg - 8); ctx.lineTo(ax - 3, sy + seg - 8);
+          ctx.closePath(); ctx.fill();
+        }
+        // hanging sign dot
+        circle(ctx, x + 23, sy + 12, 5, hash(i + side) > 0.5 ? C.marigold : C.pink);
+      }
+    }
+    // string lights along both kerbs
+    var lo = ((scroll % 56) + 56) % 56;
+    for (var ly = -56 + lo, k = 0; ly < H + 56; ly += 56, k++) {
+      var tw = 0.65 + 0.35 * Math.sin(t * 3 + k * 1.7);
+      ctx.save(); ctx.globalAlpha = tw;
+      circle(ctx, STREET_L + 12, ly, 4.5, k % 2 ? C.marigold : C.cream);
+      circle(ctx, STREET_R - 12, ly + 28, 4.5, k % 2 ? C.cream : C.marigold);
+      ctx.restore();
+    }
+  }
+  function drawBunting(ctx, C, scroll) {
+    var seg = 340, cols = [C.marigold, C.teal, C.cream, C.pink, '#7C4DBD'];
+    var first = Math.floor((scroll - 260) / seg), last = Math.floor((scroll + 1000) / seg);
+    for (var i = first; i <= last; i++) {
+      var sy = PLAYER_Y - (i * seg - scroll);
+      if (sy < -90 || sy > H + 40) continue;
+      ctx.beginPath();
+      ctx.moveTo(STREET_L, sy);
+      ctx.quadraticCurveTo(W / 2, sy + 78, STREET_R, sy);
+      ctx.strokeStyle = 'rgba(29,53,87,0.55)'; ctx.lineWidth = 2.5; ctx.stroke();
+      for (var j = 0; j < 13; j++) {
+        var u = (j + 0.5) / 13, v = 1 - u;
+        var px = v * v * STREET_L + 2 * v * u * (W / 2) + u * u * STREET_R;
+        var py = v * v * sy + 2 * v * u * (sy + 78) + u * u * sy;
+        ctx.beginPath();
+        ctx.moveTo(px - 11, py); ctx.lineTo(px + 11, py); ctx.lineTo(px, py + 24);
+        ctx.closePath();
+        ctx.fillStyle = cols[Math.abs(i * 2 + j) % cols.length]; ctx.fill();
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------- people
+  function drawPersonDirect(ctx, C, x, y, s, color, seed, t, opts) {
+    opts = opts || {};
+    var phase = num(opts.phase, seed * 1.37);
+    var bob = Math.abs(Math.sin(t * 7.5 + phase)) * 7;
+    var sway = Math.sin(t * 7.5 + phase) * 0.07;
+    var skin = SKIN[(opts.skinIdx != null ? opts.skinIdx
+      : Math.abs(Math.floor(seed * 7))) % SKIN.length];
+    var variant = (opts.variant != null ? opts.variant
+      : Math.abs(Math.floor(seed * 3))) % 3;
+    if (!opts.noShadow) shadow(ctx, x, y + 30 * s, 24 * s, 8 * s);
+    ctx.save();
+    ctx.translate(x, y - bob * s);
+    ctx.rotate(sway);
+    ctx.scale(s, s);
+    // feet, alternating steps
+    var step = Math.sin(t * 11 + phase) * 7;
+    ellipse(ctx, -10, 30 + Math.max(0, step) * 0.4, 8, 4.5, C.indigo);
+    ellipse(ctx, 10, 30 + Math.max(0, -step) * 0.4, 8, 4.5, C.indigo);
+    // arms up, waving (behind body)
+    var waveL = Math.sin(t * 9 + phase) * 7, waveR = Math.sin(t * 9 + phase + Math.PI) * 7;
+    line(ctx, -14, 2, -27, -16 + waveL * 0.4, color, 10);
+    line(ctx, -27, -16 + waveL * 0.4, -31, -30 + waveL, skin, 7.5);
+    circle(ctx, -31, -32 + waveL, 6, skin);
+    line(ctx, 14, 2, 27, -16 + waveR * 0.4, color, 10);
+    line(ctx, 27, -16 + waveR * 0.4, 31, -30 + waveR, skin, 7.5);
+    circle(ctx, 31, -32 + waveR, 6, skin);
+    // kurta body
+    ctx.beginPath();
+    ctx.moveTo(-15, -6); ctx.quadraticCurveTo(0, -12, 15, -6);
+    ctx.lineTo(20, 26); ctx.quadraticCurveTo(0, 32, -20, 26);
+    ctx.closePath(); ctx.fillStyle = color; ctx.fill();
+    ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(29,53,87,0.22)'; ctx.stroke();
+    // hem + sash + buttons
+    ctx.save(); ctx.globalAlpha = 0.9;
+    ctx.fillStyle = C.cream; ctx.fillRect(-19, 21, 38, 5);
+    ctx.restore();
+    line(ctx, -13, -4, 14, 20, 'rgba(255,243,214,0.85)', 6);
+    circle(ctx, 0, 2, 2.4, C.cream); circle(ctx, 0, 10, 2.4, C.cream);
+    // head
+    circle(ctx, 0, -22, 15.5, skin);
+    // ears
+    circle(ctx, -15, -21, 4, skin); circle(ctx, 15, -21, 4, skin);
+    if (variant === 0) { // hair + bun
+      ctx.beginPath(); ctx.arc(0, -25, 15, Math.PI * 1.02, Math.PI * 1.98);
+      ctx.quadraticCurveTo(0, -34, -15, -25); ctx.closePath();
+      ctx.fillStyle = '#241611'; ctx.fill();
+      circle(ctx, 11, -36, 6.5, '#241611');
+      flower(ctx, 14, -39, 4.5, C.marigold, C.cream);
+    } else if (variant === 1) { // cap
+      ctx.beginPath(); ctx.arc(0, -26, 15.5, Math.PI, Math.PI * 2); ctx.closePath();
+      ctx.fillStyle = C.teal; ctx.fill();
+      ellipse(ctx, 0, -26, 17, 4, C.teal);
+      circle(ctx, 0, -41, 3.5, C.marigold);
+    } else { // small turban
+      ellipse(ctx, 0, -33, 16.5, 10, C.cream);
+      ellipse(ctx, 0, -37, 12, 7.5, C.marigold);
+      circle(ctx, 0, -40, 3.6, C.teal);
+    }
+    // face: joyful
+    circle(ctx, -5.5, -22, 1.9, C.ink); circle(ctx, 5.5, -22, 1.9, C.ink);
+    ctx.beginPath(); ctx.arc(0, -17.5, 5.5, 0.15 * Math.PI, 0.85 * Math.PI);
+    ctx.strokeStyle = C.ink; ctx.lineWidth = 2.2; ctx.lineCap = 'round'; ctx.stroke();
+    ctx.save(); ctx.globalAlpha = 0.55;
+    circle(ctx, -10, -17, 3.4, C.pink); circle(ctx, 10, -17, 3.4, C.pink);
+    ctx.restore();
+    ctx.restore();
+  }
+
+
+  // Sprite cache: dancers/hero are pre-rendered once (2 dance frames each)
+  // so a 40-dancer line costs 40 drawImages, not ~1000 paths, on low-end
+  // phones. Falls back to direct drawing where canvas creation is absent
+  // (Node tests) or fails.
+  var spriteCache = {}, spriteCount = 0, spritesOff = false;
+  function makeSprite(w, h, draw) {
+    if (spritesOff || spriteCount > 90) return null;
+    try {
+      if (typeof document === 'undefined' || !document.createElement) return null;
+      var cv = document.createElement('canvas');
+      cv.width = w * 2; cv.height = h * 2;
+      var g = cv.getContext('2d');
+      if (!g) { spritesOff = true; return null; }
+      g.scale(2, 2);
+      draw(g);
+      spriteCount++;
+      return cv;
+    } catch (e) { spritesOff = true; return null; }
+  }
+  function personSprite(C, color, skinIdx, variant, frame) {
+    var key = 'p|' + color + '|' + skinIdx + '|' + variant + '|' + frame + '|' + C.cream + C.teal;
+    if (!(key in spriteCache)) {
+      spriteCache[key] = makeSprite(84, 104, function (g) {
+        drawPersonDirect(g, C, 42, 56, 1, color, 1, frame ? 0.17 : 0,
+          { phase: 0, skinIdx: skinIdx, variant: variant, noShadow: true });
+      });
+    }
+    return spriteCache[key];
+  }
+  function drawPerson(ctx, C, x, y, s, color, seed, t, opts) {
+    opts = opts || {};
+    var phase = num(opts.phase, seed * 1.37);
+    var skinIdx = Math.abs(Math.floor(seed * 7)) % SKIN.length;
+    var variant = Math.abs(Math.floor(seed * 3)) % 3;
+    var frame = Math.abs(Math.floor(t * 4.8 + phase * 0.6)) % 2;
+    var spr = personSprite(C, color, skinIdx, variant, frame);
+    if (spr && ctx.drawImage) {
+      shadow(ctx, x, y + 30 * s, 24 * s, 8 * s);
+      var bob = Math.abs(Math.sin(t * 7.5 + phase)) * 4 * s;
+      ctx.drawImage(spr, x - 42 * s, y - 56 * s - bob, 84 * s, 104 * s);
+    } else {
+      drawPersonDirect(ctx, C, x, y, s, color, seed, t, opts);
+    }
+    if (opts.waiting) {
+      var pulse = 1 + Math.sin(t * 5 + phase) * 0.12;
+      ctx.save(); ctx.globalAlpha = 0.85;
+      ctx.beginPath(); ctx.ellipse(x, y + 32 * s, 30 * s * pulse, 10 * s * pulse, 0, 0, Math.PI * 2);
+      ctx.strokeStyle = C.marigold; ctx.lineWidth = 3.5; ctx.stroke();
+      ctx.restore();
+      // thought bubble with a note: "take me with you!"
+      var bx = x + 34 * s, by = y - 62 * s + Math.sin(t * 4 + phase) * 3;
+      circle(ctx, x + 20 * s, y - 44 * s, 5 * s, C.cream);
+      circle(ctx, bx, by, 15 * s, C.cream);
+      ctx.beginPath(); ctx.arc(bx, by, 15 * s, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(29,53,87,0.35)'; ctx.lineWidth = 2; ctx.stroke();
+      note(ctx, bx - 3 * s, by + 6 * s, 8 * s, C.teal);
+    }
+  }
+
+  function drawHeroDirect(ctx, C, x, y, t, mode) {
+    var s = 1.32;
+    var running = mode === 'playing';
+    var bob = Math.abs(Math.sin(t * (running ? 10 : 6))) * (running ? 8 : 5);
+    ctx.save();
+    ctx.translate(x, y - bob);
+    ctx.scale(s, s);
+    var skin = '#A9713F';
+    // feet
+    var step = Math.sin(t * (running ? 13 : 8)) * 8;
+    ellipse(ctx, -11, 34 + Math.max(0, step) * 0.45, 9, 5, C.indigo);
+    ellipse(ctx, 11, 34 + Math.max(0, -step) * 0.45, 9, 5, C.indigo);
+    // cream kurta + teal vest
+    ctx.beginPath();
+    ctx.moveTo(-17, -8); ctx.quadraticCurveTo(0, -15, 17, -8);
+    ctx.lineTo(23, 30); ctx.quadraticCurveTo(0, 37, -23, 30);
+    ctx.closePath(); ctx.fillStyle = C.cream; ctx.fill();
+    ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(29,53,87,0.25)'; ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(-17, -8); ctx.lineTo(-4, -11); ctx.lineTo(-6, 31); ctx.lineTo(-23, 30);
+    ctx.closePath(); ctx.fillStyle = C.teal; ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(17, -8); ctx.lineTo(4, -11); ctx.lineTo(6, 31); ctx.lineTo(23, 30);
+    ctx.closePath(); ctx.fillStyle = C.teal; ctx.fill();
+    // head
+    circle(ctx, 0, -26, 16.5, skin);
+    circle(ctx, -16, -25, 4.2, skin); circle(ctx, 16, -25, 4.2, skin);
+    // big marigold turban with fan + jewel
+    ellipse(ctx, 0, -39, 19, 12, C.marigold);
+    ellipse(ctx, 0, -45, 14, 9, '#FFC94D');
+    ctx.beginPath();
+    ctx.moveTo(-4, -50); ctx.quadraticCurveTo(0, -66, 9, -55); ctx.quadraticCurveTo(3, -49, -4, -50);
+    ctx.closePath(); ctx.fillStyle = C.teal; ctx.fill();
+    circle(ctx, 0, -42, 4.6, C.teal);
+    circle(ctx, 0, -42, 2, C.cream);
+    // face: big grin, moustache
+    circle(ctx, -6, -26, 2.1, C.ink); circle(ctx, 6, -26, 2.1, C.ink);
+    ctx.beginPath(); ctx.arc(0, -20, 7, 0.1 * Math.PI, 0.9 * Math.PI);
+    ctx.strokeStyle = C.ink; ctx.lineWidth = 2.6; ctx.lineCap = 'round'; ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(-8, -19.5); ctx.quadraticCurveTo(0, -15.5, 8, -19.5);
+    ctx.quadraticCurveTo(0, -17.5, -8, -19.5); ctx.closePath();
+    ctx.fillStyle = '#241611'; ctx.fill();
+    ctx.save(); ctx.globalAlpha = 0.5;
+    circle(ctx, -11, -20, 3.8, C.pink); circle(ctx, 11, -20, 3.8, C.pink);
+    ctx.restore();
+    // THE DHOL — big barrel drum slung in front
+    ctx.save();
+    ctx.translate(0, 16); ctx.rotate(-0.1);
+    rr(ctx, -36, -17, 72, 34, 15); ctx.fillStyle = '#9A5B23'; ctx.fill();
+    ctx.save();
+    rr(ctx, -36, -17, 72, 34, 15); ctx.clip();
+    var stripes = [C.teal, C.marigold, C.indigo, C.marigold, C.teal];
+    for (var i = 0; i < 5; i++) { ctx.fillStyle = stripes[i]; ctx.fillRect(-36 + i * 14.4, -17, 7.2, 34); }
+    ctx.restore();
+    // rope lacing
+    ctx.beginPath();
+    for (var j = 0; j <= 6; j++) {
+      var rx = -30 + j * 10;
+      if (j === 0) ctx.moveTo(rx, -14); else ctx.lineTo(rx, (j % 2 ? 14 : -14));
+    }
+    ctx.strokeStyle = C.cream; ctx.lineWidth = 2.4; ctx.stroke();
+    // drumheads
+    ellipse(ctx, -36, 0, 9, 17, C.cream);
+    ellipse(ctx, 36, 0, 9, 17, C.cream);
+    ellipse(ctx, -36, 0, 5, 11, '#E7D3A1');
+    ellipse(ctx, 36, 0, 5, 11, '#E7D3A1');
+    ctx.restore();
+    // arms + sticks, alternating hits
+    var hitL = Math.max(0, Math.sin(t * (running ? 12 : 7))) * 9;
+    var hitR = Math.max(0, Math.sin(t * (running ? 12 : 7) + Math.PI)) * 9;
+    line(ctx, -16, -2, -33, 4 - hitL, C.teal, 10);
+    line(ctx, -33, 4 - hitL, -40, 12 - hitL, skin, 7.5);
+    line(ctx, -40, 12 - hitL, -33, 22 - hitL * 1.6, '#6B4423', 3.6);
+    circle(ctx, -40, 12 - hitL, 5.5, skin);
+    line(ctx, 16, -2, 33, 4 - hitR, C.teal, 10);
+    line(ctx, 33, 4 - hitR, 40, 12 - hitR, skin, 7.5);
+    line(ctx, 40, 12 - hitR, 33, 22 - hitR * 1.6, '#6B4423', 3.6);
+    circle(ctx, 40, 12 - hitR, 5.5, skin);
+    ctx.restore();
+  }
+
+  function heroSprite(C, frame, running) {
+    var key = 'h|' + frame + '|' + (running ? 1 : 0) + '|' + C.cream + C.teal + C.marigold;
+    if (!(key in spriteCache)) {
+      spriteCache[key] = makeSprite(128, 150, function (g) {
+        drawHeroDirect(g, C, 64, 92, frame ? 0.39 : 0.13, running ? 'playing' : 'ready');
+      });
+    }
+    return spriteCache[key];
+  }
+  function drawHero(ctx, C, x, y, t, player, mode) {
+    var running = mode === 'playing';
+    if (player && num(player.magnetT, 0) > 0) {
+      ctx.save(); ctx.globalAlpha = 0.5 + 0.25 * Math.sin(t * 6);
+      ctx.beginPath(); ctx.arc(x, y - 6, 62 + Math.sin(t * 6) * 5, 0, Math.PI * 2);
+      ctx.strokeStyle = C.marigold; ctx.lineWidth = 4; ctx.setLineDash([10, 9]); ctx.stroke();
+      ctx.restore();
+    }
+    if (player && num(player.djT, 0) > 0) {
+      note(ctx, x - 52, y - 58 + Math.sin(t * 7) * 5, 11, C.marigold);
+      note(ctx, x + 46, y - 74 + Math.cos(t * 6.4) * 5, 9, C.cream);
+      note(ctx, x + 58, y - 30 + Math.sin(t * 8.2) * 4, 8, C.teal);
+    }
+    shadow(ctx, x, y + 42, 34, 10);
+    ctx.save();
+    if (player && num(player.invuln, 0) > 0 && running && Math.floor(t * 12) % 2 === 0) ctx.globalAlpha = 0.45;
+    var spr = heroSprite(C, Math.abs(Math.floor(t * 6)) % 2, running);
+    if (spr && ctx.drawImage) {
+      var bob = Math.abs(Math.sin(t * (running ? 10 : 6))) * 4;
+      ctx.drawImage(spr, x - 64, y - 92 - bob, 128, 150);
+    } else {
+      drawHeroDirect(ctx, C, x, y, t, mode);
+    }
+    ctx.restore();
+  }
+
+  // ---------------------------------------------------------------- hazards & pickups
+  function hazardRing(ctx, C, x, y, rx, ry, t) {
+    ctx.save();
+    ctx.globalAlpha = 0.9;
+    ctx.beginPath(); ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
+    ctx.strokeStyle = C.chilli; ctx.lineWidth = 4;
+    ctx.setLineDash([12, 9]); ctx.lineDashOffset = -t * 26; ctx.stroke();
+    ctx.restore();
+  }
+  function warnSign(ctx, C, x, y, s) {
+    ctx.beginPath();
+    ctx.moveTo(x, y - 15 * s); ctx.lineTo(x + 14 * s, y + 10 * s); ctx.lineTo(x - 14 * s, y + 10 * s);
+    ctx.closePath(); ctx.fillStyle = C.chilli; ctx.fill();
+    ctx.lineWidth = 2.5; ctx.strokeStyle = C.cream; ctx.stroke();
+    text(ctx, '!', x, y + 2 * s, C.cream, 900, 17 * s);
+  }
+  function drawPuddle(ctx, C, x, y, e, t) {
+    var w = clamp(num(e.w, 118), 60, 220), h = clamp(num(e.h, 46), 30, 90);
+    hazardRing(ctx, C, x, y + 4, w / 2 + 10, h / 2 + 9, t);
+    ellipse(ctx, x, y, w / 2, h / 2, '#1B6FA8');
+    ellipse(ctx, x, y - 2, w / 2 - 9, h / 2 - 6, '#2E93C9');
+    ctx.save(); ctx.globalAlpha = 0.75;
+    ellipse(ctx, x - w * 0.2, y - h * 0.16, w * 0.17, h * 0.13, '#BFE7F7', -0.25);
+    ctx.restore();
+    for (var i = 0; i < 2; i++) {
+      var rp = ((t * 0.7 + i * 0.5 + num(e.phase, 0)) % 1);
+      ctx.save(); ctx.globalAlpha = 0.55 * (1 - rp);
+      ctx.beginPath(); ctx.ellipse(x + (i ? w * 0.22 : -w * 0.08), y, 8 + rp * 22, 3.5 + rp * 8, 0, 0, Math.PI * 2);
+      ctx.strokeStyle = C.cream; ctx.lineWidth = 2.2; ctx.stroke();
+      ctx.restore();
+    }
+    warnSign(ctx, C, x + w / 2 - 2, y - h / 2 - 12, 0.85);
+  }
+  function drawBarricade(ctx, C, x, y, e, t) {
+    var w = clamp(num(e.w, 158), 80, 260);
+    shadow(ctx, x, y + 30, w / 2, 10);
+    hazardRing(ctx, C, x, y + 26, w / 2 + 8, 17, t);
+    // legs
+    [-w / 2 + 14, w / 2 - 14].forEach(function (lx) {
+      line(ctx, x + lx, y + 6, x + lx - 10, y + 30, C.indigo, 8);
+      line(ctx, x + lx, y + 6, x + lx + 10, y + 30, C.indigo, 8);
+    });
+    // striped board
+    ctx.save();
+    rr(ctx, x - w / 2, y - 22, w, 34, 7); ctx.clip();
+    ctx.fillStyle = C.cream; ctx.fillRect(x - w / 2, y - 22, w, 34);
+    ctx.fillStyle = C.chilli;
+    for (var sx = -w / 2 - 30; sx < w / 2 + 30; sx += 42) {
+      ctx.beginPath();
+      ctx.moveTo(x + sx, y + 12); ctx.lineTo(x + sx + 21, y - 22);
+      ctx.lineTo(x + sx + 42, y - 22); ctx.lineTo(x + sx + 21, y + 12);
+      ctx.closePath(); ctx.fill();
+    }
+    ctx.restore();
+    rr(ctx, x - w / 2, y - 22, w, 34, 7);
+    ctx.lineWidth = 3.5; ctx.strokeStyle = C.indigo; ctx.stroke();
+    // blinking lamps (slow, gentle)
+    [-w / 2 + 16, 0, w / 2 - 16].forEach(function (lx, i) {
+      var on = Math.sin(t * 3.2 + i * 2.1) > -0.2;
+      circle(ctx, x + lx, y - 30, 7, C.indigo);
+      circle(ctx, x + lx, y - 30, 4.6, on ? C.marigold : '#8A6A2A');
+    });
+    warnSign(ctx, C, x, y - 5, 0.9);
+  }
+  function drawCow(ctx, C, x, y, e, t) {
+    var phase = num(e.phase, 0);
+    var breathe = Math.sin(t * 1.6 + phase) * 1.6;
+    var tailSway = Math.sin(t * 2.4 + phase) * 10;
+    hazardRing(ctx, C, x, y + 34, 92, 20, t);
+    shadow(ctx, x, y + 38, 76, 13);
+    ctx.save(); ctx.translate(x, y);
+    // legs
+    [[-46, 22], [-30, 26], [34, 26], [50, 22]].forEach(function (p) {
+      rr(ctx, p[0] - 6, p[1], 12, 24, 5); ctx.fillStyle = '#EFE3C8'; ctx.fill();
+      ctx.fillStyle = '#8A7A5C'; ctx.fillRect(p[0] - 6, p[1] + 18, 12, 6);
+    });
+    // tail
+    ctx.beginPath();
+    ctx.moveTo(68, -16);
+    ctx.quadraticCurveTo(84 + tailSway, 6, 78 + tailSway, 30);
+    ctx.strokeStyle = '#EFE3C8'; ctx.lineWidth = 6; ctx.lineCap = 'round'; ctx.stroke();
+    ellipse(ctx, 78 + tailSway, 36, 6, 10, '#6B5B43');
+    // body
+    ellipse(ctx, 4, -2 + breathe * 0.3, 70, 40 + breathe, '#FFF8E8');
+    ctx.beginPath(); ctx.ellipse(4, -2 + breathe * 0.3, 70, 40 + breathe, 0, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(29,53,87,0.28)'; ctx.lineWidth = 3; ctx.stroke();
+    // patches
+    ellipse(ctx, 26, -16, 24, 15, '#D9B98A', 0.4);
+    ellipse(ctx, -18, 10, 19, 12, '#D9B98A', -0.3);
+    ellipse(ctx, 52, 12, 13, 9, '#C9A877', 0.2);
+    // head (facing left, placid)
+    ellipse(ctx, -66, -18, 15, 8, '#EFE3C8', -0.7); // ear
+    ellipse(ctx, -40, -34, 15, 8, '#EFE3C8', 0.7);  // ear
+    ctx.beginPath(); ctx.arc(-58, -30, 13, Math.PI * 0.9, Math.PI * 1.9);
+    ctx.strokeStyle = '#C9A877'; ctx.lineWidth = 5; ctx.lineCap = 'round'; ctx.stroke();
+    ctx.beginPath(); ctx.arc(-34, -36, 12, Math.PI * 1.1, Math.PI * 2.05);
+    ctx.strokeStyle = '#C9A877'; ctx.lineWidth = 5; ctx.stroke();
+    ellipse(ctx, -52, -14, 27, 31, '#FFF8E8');
+    ctx.beginPath(); ctx.ellipse(-52, -14, 27, 31, 0, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(29,53,87,0.28)'; ctx.lineWidth = 3; ctx.stroke();
+    ellipse(ctx, -52, 6, 19, 14, '#F4B8C1'); // muzzle
+    circle(ctx, -59, 5, 3.2, '#B96A78'); circle(ctx, -45, 5, 3.2, '#B96A78');
+    // half-closed calm eyes + lashes
+    [-64, -40].forEach(function (ex) {
+      ctx.beginPath(); ctx.arc(ex, -24, 6, 0.15 * Math.PI, 0.85 * Math.PI);
+      ctx.strokeStyle = C.ink; ctx.lineWidth = 3; ctx.lineCap = 'round'; ctx.stroke();
+    });
+    circle(ctx, -52, -34, 5, C.pink); // forehead mark
+    // marigold garland around the neck
+    for (var i = 0; i < 8; i++) {
+      var a = -0.5 + (i / 7) * 1.9;
+      flower(ctx, -34 + Math.cos(a) * 17, -6 + Math.sin(a) * 26, 7,
+        i % 2 ? C.marigold : C.pink, C.cream);
+    }
+    // bell
+    circle(ctx, -22, 24, 7, C.marigold);
+    circle(ctx, -22, 27, 2.6, C.indigo);
+    ctx.restore();
+    // sleepy "zzz"-style calm note
+    ctx.save(); ctx.globalAlpha = 0.8;
+    text(ctx, 'z', x - 78, y - 62 + Math.sin(t * 1.6 + phase) * 3, C.indigo, 900, 20);
+    text(ctx, 'z', x - 64, y - 78 + Math.sin(t * 1.6 + phase + 1) * 3, C.indigo, 900, 26);
+    ctx.restore();
+  }
+  function pickupBadge(ctx, C, x, y, label) {
+    var w = measure(ctx, label, 15) + 24;
+    rr(ctx, x - w / 2, y, w, 25, 12); ctx.fillStyle = C.indigo; ctx.fill();
+    ctx.lineWidth = 2; ctx.strokeStyle = C.marigold; ctx.stroke();
+    text(ctx, label, x, y + 13, C.cream, 900, 15);
+  }
+  function drawPickup(ctx, C, x, y, e, t) {
+    var kind = e.kind || 'garland';
+    var bob = Math.sin(t * 4.5 + num(e.phase, 0)) * 6;
+    var cy = y + bob;
+    // reward glow ring
+    ctx.save(); ctx.globalAlpha = 0.55 + 0.3 * Math.sin(t * 5 + num(e.phase, 0));
+    ctx.beginPath(); ctx.ellipse(x, y + 34, 34, 11, 0, 0, Math.PI * 2);
+    ctx.strokeStyle = C.marigold; ctx.lineWidth = 4; ctx.stroke();
+    ctx.restore();
+    shadow(ctx, x, y + 36, 26, 8);
+    if (kind === 'chai') {
+      // cutting-chai glass
+      ctx.beginPath();
+      ctx.moveTo(x - 17, cy - 16); ctx.lineTo(x + 17, cy - 16);
+      ctx.lineTo(x + 12, cy + 24); ctx.lineTo(x - 12, cy + 24);
+      ctx.closePath(); ctx.fillStyle = 'rgba(255,243,214,0.92)'; ctx.fill();
+      ctx.lineWidth = 2.5; ctx.strokeStyle = 'rgba(29,53,87,0.4)'; ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(x - 15, cy - 8); ctx.lineTo(x + 15, cy - 8);
+      ctx.lineTo(x + 11, cy + 21); ctx.lineTo(x - 11, cy + 21);
+      ctx.closePath(); ctx.fillStyle = '#C97B2D'; ctx.fill();
+      ellipse(ctx, x, cy - 9, 15, 4.5, '#E8A24D');
+      ellipse(ctx, x, cy + 29, 24, 6, C.teal); // saucer
+      // steam curls
+      [-8, 2, 11].forEach(function (dx, i) {
+        ctx.beginPath();
+        var sy = cy - 22 - ((t * 14 + i * 9) % 16);
+        ctx.moveTo(x + dx, sy + 12);
+        ctx.quadraticCurveTo(x + dx + 6, sy + 5, x + dx, sy);
+        ctx.strokeStyle = 'rgba(90,107,138,0.8)'; ctx.lineWidth = 3; ctx.lineCap = 'round'; ctx.stroke();
+      });
+      heart(ctx, x, cy + 6, 6.5, C.cream);
+      pickupBadge(ctx, C, x, y + 48, 'CHAI +MOOD');
+    } else if (kind === 'dj') {
+      // mini DJ truck with speaker stack
+      ctx.save(); ctx.translate(x, cy);
+      rr(ctx, -44, -34, 58, 58, 8); ctx.fillStyle = C.teal; ctx.fill();
+      ctx.lineWidth = 3; ctx.strokeStyle = C.indigo; ctx.stroke();
+      // speakers
+      [[-29, -18, 12], [-29, 8, 14]].forEach(function (sp) {
+        circle(ctx, sp[0], sp[1], sp[2], C.indigo);
+        circle(ctx, sp[0], sp[1], sp[2] * 0.55, '#3D5A80');
+        circle(ctx, sp[0], sp[1], sp[2] * 0.24, C.marigold);
+      });
+      // equaliser bars
+      for (var i = 0; i < 3; i++) {
+        var bh = 8 + Math.abs(Math.sin(t * 9 + i * 1.4)) * 16;
+        ctx.fillStyle = C.marigold;
+        ctx.fillRect(-8 + i * 8, 18 - bh, 5.5, bh);
+      }
+      // cab
+      ctx.beginPath();
+      ctx.moveTo(14, 24); ctx.lineTo(14, -8); ctx.lineTo(30, -8);
+      ctx.lineTo(44, 8); ctx.lineTo(44, 24); ctx.closePath();
+      ctx.fillStyle = C.marigold; ctx.fill();
+      ctx.lineWidth = 3; ctx.strokeStyle = C.indigo; ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(19, -3); ctx.lineTo(29, -3); ctx.lineTo(38, 7); ctx.lineTo(19, 7);
+      ctx.closePath(); ctx.fillStyle = '#BFE7F7'; ctx.fill();
+      circle(ctx, -26, 27, 10, C.indigo); circle(ctx, -26, 27, 4.5, C.cream);
+      circle(ctx, 30, 27, 10, C.indigo); circle(ctx, 30, 27, 4.5, C.cream);
+      ctx.restore();
+      note(ctx, x - 48, cy - 44 + Math.sin(t * 7) * 4, 10, C.marigold);
+      note(ctx, x + 40, cy - 52 + Math.cos(t * 6) * 4, 8, C.cream);
+      pickupBadge(ctx, C, x, y + 52, 'DJ ZONE!');
+    } else { // garland = magnet
+      for (var g = 0; g < 10; g++) {
+        var a = (g / 10) * Math.PI * 2 + Math.sin(t * 2.5) * 0.12;
+        flower(ctx, x + Math.cos(a) * 24, cy + Math.sin(a) * 24, 10.5,
+          g % 2 ? C.marigold : '#F6C453', g % 2 ? C.cream : '#B96A1B');
+      }
+      heart(ctx, x, cy - 2, 9, C.pink);
+      pickupBadge(ctx, C, x, y + 48, 'MAGNET');
+    }
+  }
+  function drawVenue(ctx, C, sy, t) {
+    // carpet + threshold
+    ctx.fillStyle = '#8E2A4E';
+    ctx.fillRect(96, sy, 348, 110);
+    ctx.save(); ctx.globalAlpha = 0.5; ctx.fillStyle = C.marigold;
+    for (var px = 116; px < 440; px += 36) {
+      for (var py = sy + 16; py < sy + 104; py += 30) {
+        ctx.beginPath();
+        ctx.moveTo(px, py - 7); ctx.lineTo(px + 7, py); ctx.lineTo(px, py + 7); ctx.lineTo(px - 7, py);
+        ctx.closePath(); ctx.fill();
+      }
+    }
+    ctx.restore();
+    ctx.fillStyle = C.cream; ctx.fillRect(96, sy, 348, 6);
+    ctx.fillStyle = C.marigold; ctx.fillRect(96, sy + 6, 348, 5);
+    // pillars
+    [64, 440].forEach(function (px) {
+      shadow(ctx, px + 18, sy + 34, 30, 9);
+      rr(ctx, px, sy - 92, 36, 126, 8); ctx.fillStyle = C.teal; ctx.fill();
+      ctx.lineWidth = 3; ctx.strokeStyle = C.indigo; ctx.stroke();
+      ctx.fillStyle = C.marigold;
+      ctx.fillRect(px - 4, sy - 104, 44, 16);
+      ctx.fillRect(px - 4, sy + 18, 44, 16);
+      for (var f = 0; f < 4; f++) {
+        flower(ctx, px + 18, sy - 66 + f * 28, 8, f % 2 ? C.marigold : C.cream, C.pink);
+      }
+    });
+    // arch beam
+    rr(ctx, 52, sy - 140, 436, 44, 14); ctx.fillStyle = C.indigo; ctx.fill();
+    ctx.lineWidth = 4; ctx.strokeStyle = C.marigold; ctx.stroke();
+    // garland swags on the beam
+    for (var s = 0; s < 4; s++) {
+      var gx = 92 + s * 104;
+      for (var i = 0; i <= 6; i++) {
+        var u = i / 6;
+        var fx = gx + u * 88, fy = sy - 132 + Math.sin(u * Math.PI) * 22;
+        flower(ctx, fx, fy, 7.5, i % 2 ? C.marigold : C.cream, C.pink);
+      }
+    }
+    // sign
+    var signW = 252;
+    rr(ctx, W / 2 - signW / 2, sy - 196, signW, 62, 16);
+    ctx.fillStyle = C.cream; ctx.fill();
+    ctx.lineWidth = 4; ctx.strokeStyle = C.marigold; ctx.stroke();
+    text(ctx, 'WEDDING', W / 2, sy - 166, C.indigo, 900, 40, 'center', signW - 30);
+    flower(ctx, W / 2 - signW / 2 + 4, sy - 196, 11, C.marigold, C.pink);
+    flower(ctx, W / 2 + signW / 2 - 4, sy - 196, 11, C.marigold, C.pink);
+    // hanging lanterns
+    [120, 210, 330, 420].forEach(function (lx, i) {
+      var sway = Math.sin(t * 2.2 + i * 1.6) * 4;
+      line(ctx, lx, sy - 96, lx + sway, sy - 72, C.cream, 2.2);
+      ellipse(ctx, lx + sway, sy - 60, 11, 13, i % 2 ? C.marigold : C.pink);
+      ctx.save(); ctx.globalAlpha = 0.55;
+      ellipse(ctx, lx + sway - 3, sy - 65, 4, 6, '#FFFFFF');
+      ctx.restore();
+    });
+  }
+
+  // ---------------------------------------------------------------- HUD
+  function multiplier(state, lineLen) {
+    try {
+      if (typeof BR.lineMultiplier === 'function') {
+        var m = BR.lineMultiplier(state);
+        if (typeof m === 'number' && isFinite(m) && m >= 1) return Math.floor(m);
+      }
+    } catch (e) { /* fall through */ }
+    return Math.min(5, 1 + Math.floor(lineLen / 5));
+  }
+  function coinIcon(ctx, C, x, y, r) {
+    circle(ctx, x, y, r, C.marigold);
+    ctx.beginPath(); ctx.arc(x, y, r - 2.5, 0, Math.PI * 2);
+    ctx.strokeStyle = '#B96A1B'; ctx.lineWidth = 2; ctx.stroke();
+    text(ctx, '₹', x, y + 1, '#8A5A1E', 900, r * 1.15);
+  }
+  function drawHUD(ctx, C, state, save, t, btns) {
+    var player = state.player || {};
+    var lineLen = (state.line && state.line.length) || 0;
+    var mood = clamp(num(player.mood, 100), 0, 100);
+    // top band
+    ctx.save(); ctx.globalAlpha = 0.94;
+    rr(ctx, 12, 12, 452, 72, 20); ctx.fillStyle = C.indigo; ctx.fill();
+    ctx.restore();
+    ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(255,243,214,0.75)';
+    rr(ctx, 12, 12, 452, 72, 20); ctx.stroke();
+    // mood
+    var pulse = mood < 28 ? 1 + Math.sin(t * 8) * 0.16 : 1;
+    heart(ctx, 42, 40, 13 * pulse, C.pink);
+    text(ctx, 'MOOD', 66, 30, C.cream, 900, 14, 'left');
+    rr(ctx, 66, 42, 118, 16, 8); ctx.fillStyle = 'rgba(255,243,214,0.28)'; ctx.fill();
+    if (mood > 0) {
+      rr(ctx, 66, 42, Math.max(16, 118 * mood / 100), 16, 8);
+      ctx.fillStyle = mood < 28 ? C.pink : C.marigold; ctx.fill();
+    }
+    // line count + multiplier
+    drawPersonMini(ctx, C, 222, 40);
+    text(ctx, String(lineLen), 248, 42, C.cream, 900, 34, 'left');
+    var mult = multiplier(state, lineLen);
+    var mw = 52;
+    rr(ctx, 300, 26, mw, 30, 15); ctx.fillStyle = C.marigold; ctx.fill();
+    text(ctx, '×' + mult, 300 + mw / 2, 42, C.indigo, 900, 21);
+    text(ctx, 'LINE', 248, 68, 'rgba(255,243,214,0.75)', 800, 12, 'left');
+    // coins
+    coinIcon(ctx, C, 382, 40, 14);
+    text(ctx, String(Math.floor(num(player.coins, 0))), 402, 42, C.cream, 900, 28, 'left', 56);
+    text(ctx, 'COINS', 402, 68, 'rgba(255,243,214,0.75)', 800, 12, 'left');
+    drawMuteIcon(ctx, C, findBtn(btns, 'mute'), !!(save && save.muted));
+    // distance pill
+    var dist = Math.floor(num(player.y, 0) / 50);
+    rr(ctx, 12, 94, 128, 36, 18); ctx.fillStyle = 'rgba(29,53,87,0.88)'; ctx.fill();
+    ctx.lineWidth = 2.5; ctx.strokeStyle = 'rgba(255,243,214,0.7)'; ctx.stroke();
+    text(ctx, dist + ' m', 76, 113, C.cream, 900, 21);
+    // next venue pill
+    var nv = num(state.nextVenueY, NaN);
+    if (isFinite(nv)) {
+      var remain = Math.max(0, Math.round((nv - num(player.y, 0)) / 50));
+      rr(ctx, 330, 94, 194, 36, 18); ctx.fillStyle = 'rgba(29,53,87,0.88)'; ctx.fill();
+      ctx.lineWidth = 2.5; ctx.strokeStyle = C.marigold; ctx.stroke();
+      flower(ctx, 352, 112, 8, C.marigold, C.pink);
+      text(ctx, 'VENUE ' + remain + 'm', 442, 113, C.cream, 900, 19);
+    }
+    // near-miss combo
+    var combo = Math.floor(num(player.nearCombo, 0));
+    if (combo >= 2 && state.mode === 'playing') {
+      rr(ctx, 196, 94, 124, 36, 18); ctx.fillStyle = C.marigold; ctx.fill();
+      text(ctx, 'WAH! ×' + combo, 258, 113, C.indigo, 900, 20);
+    }
+    // coach banner
+    if (state.coach && state.mode === 'playing') {
+      var msg = String(state.coach);
+      var bw = Math.min(468, measure(ctx, msg, 24) + 56);
+      var by = 142 + Math.sin(t * 4) * 2.5;
+      ctx.save(); ctx.globalAlpha = 0.35;
+      rr(ctx, W / 2 - bw / 2, by + 5, bw, 52, 26); ctx.fillStyle = '#0B1526'; ctx.fill();
+      ctx.restore();
+      rr(ctx, W / 2 - bw / 2, by, bw, 52, 26); ctx.fillStyle = C.cream; ctx.fill();
+      ctx.lineWidth = 3.5; ctx.strokeStyle = C.marigold; ctx.stroke();
+      note(ctx, W / 2 - bw / 2 + 26, by + 32, 9, C.teal);
+      text(ctx, msg, W / 2 + 12, by + 27, C.indigo, 900, 24, 'center', bw - 64);
+    }
+  }
+  function drawPersonMini(ctx, C, x, y) {
+    circle(ctx, x, y - 12, 9, '#C68642');
+    ctx.beginPath(); ctx.arc(x, y - 15, 9, Math.PI, Math.PI * 2); ctx.closePath();
+    ctx.fillStyle = '#241611'; ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(x - 10, y + 16); ctx.quadraticCurveTo(x, y - 4, x + 10, y + 16);
+    ctx.closePath(); ctx.fillStyle = C.teal; ctx.fill();
+    line(ctx, x - 8, y + 2, x - 16, y - 10, C.teal, 5.5);
+    line(ctx, x + 8, y + 2, x + 16, y - 10, C.teal, 5.5);
+  }
+
+  // ---------------------------------------------------------------- screens
+  function dim(ctx, alpha) {
+    ctx.save(); ctx.globalAlpha = alpha;
+    ctx.fillStyle = '#101E38'; ctx.fillRect(0, 0, W, H);
+    ctx.restore();
+  }
+  function panel(ctx, C, x, y, w, h) {
+    ctx.save(); ctx.globalAlpha = 0.4;
+    rr(ctx, x, y + 8, w, h, 30); ctx.fillStyle = '#0B1526'; ctx.fill();
+    ctx.restore();
+    rr(ctx, x, y, w, h, 30); ctx.fillStyle = C.cream; ctx.fill();
+    ctx.lineWidth = 5; ctx.strokeStyle = C.marigold; ctx.stroke();
+    // marigold trim along the top
+    for (var fx = x + 26; fx < x + w - 10; fx += 34) {
+      flower(ctx, fx, y + 2, 9, C.marigold, C.pink);
+    }
+  }
+  function titleText(ctx, C, s, x, y, size, fill) {
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.font = font(900, size);
+    ctx.lineWidth = size / 7; ctx.strokeStyle = C.indigo; ctx.lineJoin = 'round';
+    ctx.strokeText(s, x, y);
+    ctx.fillStyle = fill; ctx.fillText(s, x, y);
+  }
+  function drawReady(ctx, C, state, save, t, btns) {
+    // soft top shade so the title pops; street stays visible
+    ctx.save(); ctx.globalAlpha = 0.42; ctx.fillStyle = C.indigo;
+    ctx.fillRect(0, 0, W, 330);
+    ctx.globalAlpha = 0.28; ctx.fillRect(0, 330, W, 70);
+    ctx.restore();
+    // bunting flourish over the title
+    for (var i = 0; i < 9; i++) {
+      var fx = 60 + i * 52, fy = 44 + Math.sin((i / 8) * Math.PI) * 26;
+      flower(ctx, fx, fy, 11, i % 2 ? C.marigold : C.cream, C.pink);
+    }
+    titleText(ctx, C, 'BARAAT', W / 2, 128, 92, C.cream);
+    titleText(ctx, C, 'RUN', W / 2, 222, 92, C.marigold);
+    note(ctx, 92, 218, 15, C.marigold);
+    note(ctx, 428, 128, 13, C.cream);
+    // subtitle pill
+    var sub = 'Lead the dhol. Grow the line. Deliver the party!';
+    var sw = Math.min(492, measure(ctx, sub, 21) + 44);
+    rr(ctx, W / 2 - sw / 2, 282, sw, 44, 22); ctx.fillStyle = C.indigo; ctx.fill();
+    ctx.lineWidth = 3; ctx.strokeStyle = C.marigold; ctx.stroke();
+    text(ctx, sub, W / 2, 305, C.cream, 800, 21, 'center', sw - 32);
+    // best score
+    var best = (save && save.best) || {};
+    if (num(best.distance, 0) > 0 || num(best.banked, 0) > 0) {
+      var bt = 'BEST  ' + Math.floor(num(best.distance, 0)) + 'm  •  ' +
+        Math.floor(num(best.banked, 0)) + ' banked';
+      var bw2 = measure(ctx, bt, 19) + 48;
+      rr(ctx, W / 2 - bw2 / 2, 340, bw2, 40, 20);
+      ctx.fillStyle = 'rgba(29,53,87,0.85)'; ctx.fill();
+      ctx.lineWidth = 2.5; ctx.strokeStyle = 'rgba(255,243,214,0.8)'; ctx.stroke();
+      text(ctx, bt, W / 2, 361, C.cream, 900, 19);
+    }
+    drawButton(ctx, C, findBtn(btns, 'start'), 'primary', null, t);
+    drawButton(ctx, C, findBtn(btns, 'howto'), 'secondary', null, t);
+    var muteBtn = findBtn(btns, 'mute');
+    if (muteBtn) {
+      var lbl = (save && save.muted) ? 'SOUND: OFF' : 'SOUND: ON';
+      drawButton(ctx, C, { id: 'mute', x: muteBtn.x, y: muteBtn.y, w: muteBtn.w, h: muteBtn.h, label: lbl }, 'secondary', null, t);
+    }
+  }
+  function drawRevive(ctx, C, state, save, t, btns) {
+    dim(ctx, 0.55);
+    panel(ctx, C, 60, 232, 420, 452);
+    heart(ctx, W / 2, 302, 26, C.pink);
+    text(ctx, 'THE MOOD DIPPED!', W / 2, 356, C.indigo, 900, 36, 'center', 380);
+    text(ctx, 'One more song for the baraat?', W / 2, 394, '#5A6B8A', 700, 21);
+    // countdown ring + number
+    var remain = clamp(num(state.reviveT, 5), 0, 5);
+    ctx.beginPath(); ctx.arc(W / 2, 462, 34, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(29,53,87,0.18)'; ctx.lineWidth = 9; ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(W / 2, 462, 34, -Math.PI / 2, -Math.PI / 2 + (remain / 5) * Math.PI * 2);
+    ctx.strokeStyle = C.teal; ctx.lineWidth = 9; ctx.lineCap = 'round'; ctx.stroke();
+    text(ctx, String(Math.max(1, Math.ceil(remain))), W / 2, 464, C.indigo, 900, 40);
+    drawButton(ctx, C, findBtn(btns, 'revive'), 'primary', '+5 dancers • mood back to 60', t);
+    drawButton(ctx, C, findBtn(btns, 'skip'), 'ghost', null, t);
+    drawMuteIcon(ctx, C, findBtn(btns, 'mute'), !!(save && save.muted));
+  }
+  function statBox(ctx, C, x, y, w, label, value, accent) {
+    rr(ctx, x, y, w, 92, 18); ctx.fillStyle = '#FFFFFF'; ctx.fill();
+    ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(29,53,87,0.16)'; ctx.stroke();
+    text(ctx, label, x + w / 2, y + 24, '#5A6B8A', 900, 15);
+    text(ctx, value, x + w / 2, y + 60, accent || C.indigo, 900, 38, 'center', w - 18);
+  }
+  function drawOver(ctx, C, state, save, t, btns) {
+    dim(ctx, 0.45);
+    var player = state.player || {};
+    var stats = {};
+    try { if (typeof BR.runStats === 'function') stats = BR.runStats(state) || {}; } catch (e) { stats = {}; }
+    var banked = Math.floor(num(stats.banked, num(player.banked, 0)));
+    var dist = Math.floor(num(stats.distance, num(player.y, 0) / 50));
+    var coins = Math.floor(num(stats.coins, num(player.coins, 0)));
+    var best = (save && save.best) || {};
+    var bestDist = Math.floor(num(best.distance, 0));
+    panel(ctx, C, 44, 84, 452, 712);
+    text(ctx, banked > 0 ? 'SHABASH!' : 'BARAAT OVER', W / 2, 142, C.indigo, 900, 48, 'center', 400);
+    text(ctx, banked > 0
+      ? 'You delivered ' + banked + ' dancer' + (banked === 1 ? '' : 's') + ' to the wedding!'
+      : 'The dhol rests… for now.', W / 2, 184, '#5A6B8A', 700, 20, 'center', 400);
+    if (dist > 0 && dist >= bestDist) {
+      rr(ctx, W / 2 - 78, 202, 156, 34, 17); ctx.fillStyle = C.marigold; ctx.fill();
+      text(ctx, '★ NEW BEST ★', W / 2, 220, C.indigo, 900, 18);
+    }
+    statBox(ctx, C, 72, 250, 188, 'BANKED', String(banked), C.teal);
+    statBox(ctx, C, 280, 250, 188, 'DISTANCE', dist + 'm');
+    statBox(ctx, C, 72, 356, 188, 'BEST', Math.max(bestDist, dist) + 'm');
+    // coins box with icon
+    rr(ctx, 280, 356, 188, 92, 18); ctx.fillStyle = '#FFFFFF'; ctx.fill();
+    ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(29,53,87,0.16)'; ctx.stroke();
+    text(ctx, 'COINS EARNED', 374, 380, '#5A6B8A', 900, 15);
+    coinIcon(ctx, C, 330, 416, 15);
+    text(ctx, String(coins), 354, 418, C.indigo, 900, 38, 'left', 104);
+    // missions
+    var missions = [];
+    try {
+      if (typeof BR.activeMissions === 'function') missions = BR.activeMissions(save) || [];
+    } catch (e) { missions = []; }
+    text(ctx, 'MISSIONS', 72, 482, C.indigo, 900, 19, 'left');
+    if (!missions.length) {
+      text(ctx, 'New missions on your next run!', W / 2, 522, '#5A6B8A', 700, 19);
+    }
+    var done = (save && save.doneMissions) || [];
+    missions.slice(0, 3).forEach(function (m, i) {
+      if (!m) return;
+      var my = 500 + i * 56;
+      var prog = (save && save.missions) ? num(save.missions[m.id], 0) : 0;
+      var target = Math.max(1, num(m.target, 1));
+      var isDone = prog >= target || done.indexOf(m.id) !== -1;
+      rr(ctx, 72, my, 396, 46, 14);
+      ctx.fillStyle = isDone ? 'rgba(14,124,123,0.16)' : 'rgba(29,53,87,0.07)'; ctx.fill();
+      // check / dot
+      circle(ctx, 98, my + 23, 13, isDone ? C.teal : 'rgba(29,53,87,0.22)');
+      if (isDone) {
+        ctx.beginPath();
+        ctx.moveTo(91, my + 23); ctx.lineTo(96, my + 29); ctx.lineTo(106, my + 16);
+        ctx.strokeStyle = C.cream; ctx.lineWidth = 3.5; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.stroke();
+      }
+      text(ctx, String(m.text || m.id || 'Mission'), 122, my + 24, C.indigo, 800, 18, 'left', 248);
+      text(ctx, Math.min(Math.floor(prog), target) + '/' + target, 452, my + 24,
+        isDone ? C.teal : '#5A6B8A', 900, 19, 'right');
+    });
+    drawButton(ctx, C, findBtn(btns, 'again'), 'primary', null, t);
+    drawButton(ctx, C, findBtn(btns, 'howto'), 'secondary', null, t);
+    drawMuteIcon(ctx, C, findBtn(btns, 'mute'), !!(save && save.muted));
+  }
+  function howRow(ctx, C, y, drawIcon, title, body) {
+    drawIcon(104, y);
+    text(ctx, title, 148, y - 13, C.indigo, 900, 21, 'left', 320);
+    text(ctx, body, 148, y + 15, '#5A6B8A', 700, 17.5, 'left', 322);
+  }
+  function drawHowTo(ctx, C, t, btns) {
+    dim(ctx, 0.62);
+    panel(ctx, C, 44, 108, 452, 724);
+    text(ctx, 'HOW TO PLAY', W / 2, 168, C.indigo, 900, 40);
+    howRow(ctx, C, 238, function (x, y) {
+      line(ctx, x - 26, y, x + 26, y, C.teal, 6);
+      ctx.beginPath(); ctx.moveTo(x - 26, y); ctx.lineTo(x - 14, y - 9); ctx.lineTo(x - 14, y + 9); ctx.closePath();
+      ctx.fillStyle = C.teal; ctx.fill();
+      ctx.beginPath(); ctx.moveTo(x + 26, y); ctx.lineTo(x + 14, y - 9); ctx.lineTo(x + 14, y + 9); ctx.closePath();
+      ctx.fillStyle = C.teal; ctx.fill();
+      circle(ctx, x, y + 2, 11, '#C68642');
+    }, 'Drag to steer', 'One thumb. The dhol leads, the line follows.');
+    howRow(ctx, C, 326, function (x, y) {
+      drawPerson(ctx, C, x, y + 6, 0.72, C.teal, 2, t, {});
+    }, 'Collect dancers', 'Sweep past people — they join your conga line.');
+    howRow(ctx, C, 414, function (x, y) {
+      warnSign(ctx, C, x, y, 1.5);
+    }, 'Avoid the chilli hazards', 'Puddles, barricades and the cow shed dancers.');
+    howRow(ctx, C, 502, function (x, y) {
+      flower(ctx, x - 14, y - 8, 11, C.marigold, C.pink);
+      flower(ctx, x + 14, y - 8, 11, C.cream, C.pink);
+      text(ctx, 'WEDDING', x, y + 20, C.indigo, 900, 15);
+    }, 'Bank at the venue', 'Pour the whole line in for coins + full mood.');
+    howRow(ctx, C, 590, function (x, y) {
+      heart(ctx, x, y - 4, 15, C.pink);
+    }, 'Keep the mood alive', 'Grab chai, garlands and DJ zones on the way.');
+    text(ctx, 'Longer line = bigger multiplier… and harder turns!', W / 2, 664, C.teal, 800, 18, 'center', 400);
+    drawButton(ctx, C, findBtn(btns, 'closeHowto'), 'primary', null, t);
+  }
+
+  // ---------------------------------------------------------------- main render
+  BR.render = function (ctx, state, save, view) {
+    if (!ctx) return;
+    state = state || {};
+    save = save || {};
+    lastMuted = !!save.muted;
+    view = view || {};
+    var C = colors();
+    var pal = palette();
+    var player = state.player || {};
+    var mode = state.mode || 'ready';
+    var t = num(view.t, num(state.time, 0));
+    var scroll = num(player.y, 0);
+    var px = clamp(num(player.x, W / 2), 40, W - 40);
+    var btns = buttonRects(state, save);
+
+    ctx.save();
+    ctx.lineJoin = 'round';
+    drawStreet(ctx, C, scroll, t);
+
+    // entities, far (top) first so nearer ones overlap
+    var ents = (state.entities || []).slice(0, 120);
+    var drawn = [];
+    for (var i = 0; i < ents.length; i++) {
+      var e = ents[i];
+      if (!e || e.taken) continue;
+      var sy = PLAYER_Y - (num(e.y, NaN) - scroll);
+      if (!isFinite(sy) || sy < -240 || sy > H + 160) continue;
+      drawn.push({ e: e, x: clamp(num(e.x, W / 2), 20, W - 20), y: sy });
+    }
+    drawn.sort(function (a, b) { return a.y - b.y; });
+    // venue gate behind characters, everything else in depth order
+    drawn.forEach(function (d) { if (d.e.type === 'venue') drawVenue(ctx, C, d.y, t); });
+    drawn.forEach(function (d) {
+      var e = d.e;
+      if (e.type === 'venue') return;
+      if (e.type === 'obstacle') {
+        if (e.kind === 'cow') drawCow(ctx, C, d.x, d.y, e, t);
+        else if (e.kind === 'barricade') drawBarricade(ctx, C, d.x, d.y, e, t);
+        else drawPuddle(ctx, C, d.x, d.y, e, t);
+      } else if (e.type === 'pickup') {
+        drawPickup(ctx, C, d.x, d.y, e, t);
+      } else if (e.type === 'dancer') {
+        var col = e.color || pal[Math.abs(Math.floor(num(e.phase, d.x) * 3)) % pal.length];
+        drawPerson(ctx, C, d.x, d.y, 1, col, num(e.phase, d.x * 0.13), t,
+          { phase: num(e.phase, 0), waiting: true });
+      }
+    });
+
+    // conga line: tail first, head of line last (nearest the hero)
+    var lineArr = state.line || [];
+    if (mode === 'ready' && lineArr.length === 0) {
+      // attract-mode party trailing the hero on the ready screen
+      var arc = [[-128, -118], [128, -118], [-158, -18], [158, -18], [-118, 62], [118, 62]];
+      for (var k = arc.length - 1; k >= 0; k--) {
+        drawPerson(ctx, C, px + arc[k][0], PLAYER_Y + arc[k][1], 0.96,
+          pal[k % pal.length], k * 2.3 + 1, t, { phase: k * 0.85 });
+      }
+    } else {
+      var cap = Math.min(lineArr.length, 70);
+      for (var li = cap - 1; li >= 0; li--) {
+        var d = lineArr[li] || {};
+        var lx = clamp(num(d.x, px), 24, W - 24);
+        var ly = PLAYER_Y - (num(d.y, scroll - (li + 1) * 44) - scroll);
+        if (ly < -80 || ly > H + 90) continue;
+        drawPerson(ctx, C, lx, ly, 0.98,
+          d.color || pal[li % pal.length], num(d.phase, li * 1.7), t,
+          { phase: num(d.phase, li * 0.8) });
+      }
+    }
+
+    drawHero(ctx, C, px, PLAYER_Y, t, player, mode);
+
+    if (mode === 'playing' || mode === 'revive') drawHUD(ctx, C, state, save, t, btns);
+    if (mode === 'ready') drawReady(ctx, C, state, save, t, btns);
+    else if (mode === 'revive') drawRevive(ctx, C, state, save, t, btns);
+    else if (mode === 'over') drawOver(ctx, C, state, save, t, btns);
+
+    if (state.showHowTo) drawHowTo(ctx, C, t, btns);
+    ctx.restore();
+  };
+})();
+
+if (typeof module !== 'undefined' && module.exports) module.exports = globalThis.BR;
+
+
+/* ===== main.js ===== */
+/* Baraat Run — main: canvas, input, loop, event drain, save wiring (coordinator) */
+(function () {
+  if (typeof document === 'undefined') return;
+  var BR = globalThis.BR;
+  var W = 540, H = 960;
+  var canvas = document.getElementById('game');
+  var ctx = canvas.getContext('2d');
+
+  var storage = null;
+  try { storage = window.localStorage; } catch (e) { storage = null; }
+  var save = BR.loadSave(storage);
+  var reduced = !!save.reducedMotion ||
+    (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+
+  var audio = BR.createAudio();
+  audio.setMuted(!!save.muted);
+  var particles = BR.createParticles(reduced);
+  var floaters = []; // {x,y,text,t,color}
+  var shake = 0, paused = false, overHandled = false;
+
+  function newState() {
+    var s = BR.createGame({ seed: (Date.now() % 2147483647) >>> 0, tutorial: !save.tutorialDone });
+    BR.startRun(s, save, { tutorial: !save.tutorialDone });
+    if (BR.spawnAhead) BR.spawnAhead(s);
+    return s;
+  }
+  var state = newState();
+  state.mode = 'ready';
+
+  function startPlaying() {
+    audio.ensure();
+    if (state.mode === 'ready') { state.mode = 'playing'; }
+    else { state = newState(); state.mode = 'playing'; }
+    overHandled = false; paused = false;
+    audio.play('click');
+  }
+
+  /* ---------- sizing: fit 540x960, DPR cap 1.5 ---------- */
+  function resize() {
+    var dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    var scale = Math.min(window.innerWidth / W, window.innerHeight / H);
+    canvas.style.width = Math.floor(W * scale) + 'px';
+    canvas.style.height = Math.floor(H * scale) + 'px';
+    canvas.width = Math.round(W * scale * dpr);
+    canvas.height = Math.round(H * scale * dpr);
+    view.scale = scale * dpr;
+  }
+  var view = { w: W, h: H, t: 0, scale: 1 };
+  window.addEventListener('resize', resize);
+  resize();
+
+  function toLogical(ev) {
+    var r = canvas.getBoundingClientRect();
+    return { x: (ev.clientX - r.left) / r.width * W, y: (ev.clientY - r.top) / r.height * H };
+  }
+
+  /* ---------- input: relative one-thumb drag + keys + buttons ---------- */
+  var input = { steer: 0, targetX: null };
+  var drag = null; // {startPointerX, startPlayerX, moved}
+  var keys = {};
+
+  function pressButton(id) {
+    audio.ensure();
+    if (id === 'start' || id === 'again') startPlaying();
+    else if (id === 'revive') { BR.revive(state); audio.play('revive'); }
+    else if (id === 'skip') { BR.declineRevive(state); }
+    else if (id === 'mute') {
+      save.muted = !save.muted; audio.setMuted(save.muted);
+      BR.persistSave(storage, save); audio.play('click');
+    } else if (id === 'howto') { state.showHowTo = true; audio.play('click'); }
+    else if (id === 'closeHowto') { state.showHowTo = false; audio.play('click'); }
+  }
+  function buttonAt(p) {
+    var btns = BR.uiButtons ? BR.uiButtons(state, view) : [];
+    for (var i = 0; i < btns.length; i++) {
+      var b = btns[i];
+      if (p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h) return b.id;
+    }
+    return null;
+  }
+
+  canvas.addEventListener('pointerdown', function (ev) {
+    ev.preventDefault();
+    audio.ensure();
+    var p = toLogical(ev);
+    if (paused) { paused = false; last = performance.now(); return; }
+    var id = buttonAt(p);
+    if (id && (state.mode !== 'playing' || id === 'mute' || id === 'closeHowto')) { pressButton(id); return; }
+    if (state.mode === 'playing') {
+      drag = { startPointerX: p.x, startPlayerX: state.player.x, moved: 0 };
+      try { canvas.setPointerCapture(ev.pointerId); } catch (e) {}
+    }
+  });
+  canvas.addEventListener('pointermove', function (ev) {
+    if (!drag || state.mode !== 'playing') return;
+    var p = toLogical(ev);
+    var dx = p.x - drag.startPointerX;
+    drag.moved = Math.max(drag.moved, Math.abs(dx));
+    input.targetX = drag.startPlayerX + dx * 1.15;
+  });
+  function endDrag() { drag = null; input.targetX = null; }
+  canvas.addEventListener('pointerup', endDrag);
+  canvas.addEventListener('pointercancel', endDrag);
+
+  window.addEventListener('keydown', function (ev) {
+    keys[ev.key] = true;
+    if (ev.key === ' ' || ev.key === 'Enter') {
+      ev.preventDefault();
+      if (state.mode === 'ready' || state.mode === 'over') startPlaying();
+      else if (state.mode === 'revive') pressButton('revive');
+    }
+    if (ev.key === 'm' || ev.key === 'M') pressButton('mute');
+    if (ev.key === 'h' || ev.key === 'H') state.showHowTo = !state.showHowTo;
+    if (ev.key === 'Escape') state.showHowTo = false;
+  });
+  window.addEventListener('keyup', function (ev) { keys[ev.key] = false; });
+
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden && state.mode === 'playing') paused = true;
+    last = performance.now();
+  });
+
+  /* ---------- events -> audio / particles / floaters ---------- */
+  function floater(x, y, text, color) {
+    if (floaters.length > 14) floaters.shift();
+    floaters.push({ x: x, y: y, text: text, t: 0, color: color || '#FFF3D6' });
+  }
+  function drainEvents() {
+    var evs = state.events || [];
+    for (var i = 0; i < evs.length; i++) {
+      var e = evs[i];
+      var sp = (typeof e.x === 'number') ? BR.worldToScreen(state, e.x, e.y) : { x: W / 2, y: 420 };
+      switch (e.type) {
+        case 'join':
+          audio.play('join', { n: state.line.length });
+          BR.burst(particles, sp.x, sp.y, 'petal');
+          if (e.text) floater(sp.x, sp.y - 40, e.text, '#FFB627');
+          break;
+        case 'hit': case 'shed':
+          audio.play('hit');
+          BR.burst(particles, sp.x, sp.y, 'splash');
+          if (!reduced) shake = Math.min(shake + 7, 10);
+          if (e.text) floater(sp.x, sp.y - 50, e.text, '#FFF3D6');
+          break;
+        case 'bank': case 'venue':
+          audio.play('bank');
+          BR.burst(particles, W / 2, 300, 'firework');
+          BR.burst(particles, W / 2 - 130, 380, 'confetti');
+          BR.burst(particles, W / 2 + 130, 380, 'coin');
+          floater(W / 2, 330, e.text || ('+' + (e.amount || 0) + ' banked!'), '#FFB627');
+          break;
+        case 'pickup':
+          audio.play('pickup');
+          BR.burst(particles, sp.x, sp.y, e.kind === 'chai' ? 'heart' : 'petal');
+          if (e.text) floater(sp.x, sp.y - 44, e.text, '#7FE3D0');
+          break;
+        case 'wah': case 'nearmiss':
+          audio.play('wah', { n: state.player.nearCombo || 1 });
+          if (e.text) floater(sp.x, sp.y - 56, e.text, '#FFB627');
+          break;
+        case 'revive': audio.play('revive'); BR.burst(particles, W / 2, 620, 'confetti'); break;
+        case 'over': audio.play('over'); break;
+        case 'coach': break;
+        default: break;
+      }
+    }
+    state.events = [];
+  }
+
+  function handleOver() {
+    if (overHandled) return;
+    overHandled = true;
+    var stats = BR.runStats(state);
+    var res = BR.applyRunToSave(save, stats);
+    state.lastResults = { stats: stats, completed: res.completed || [], coinsEarned: res.coinsEarned || 0 };
+    if (stats.distance > 120) save.tutorialDone = true;
+    BR.persistSave(storage, save);
+  }
+
+  /* ---------- loop ---------- */
+  var last = performance.now();
+  function frame(now) {
+    requestAnimationFrame(frame);
+    var dt = Math.min((now - last) / 1000, 1 / 30);
+    last = now;
+    view.t = now / 1000;
+
+    input.steer = (keys.ArrowLeft || keys.a ? -1 : 0) + (keys.ArrowRight || keys.d ? 1 : 0);
+    if (input.steer !== 0) input.targetX = null;
+
+    if (!paused && (state.mode === 'playing' || state.mode === 'revive')) {
+      BR.stepGame(state, dt, input);
+      drainEvents();
+      if (state.mode === 'over') handleOver();
+    }
+    audio.update(state, paused ? 0 : dt);
+    BR.updateParticles(particles, dt);
+    for (var i = floaters.length - 1; i >= 0; i--) {
+      floaters[i].t += dt; floaters[i].y -= 46 * dt;
+      if (floaters[i].t > 1.25) floaters.splice(i, 1);
+    }
+    shake = Math.max(0, shake - 34 * dt);
+
+    ctx.setTransform(view.scale, 0, 0, view.scale, 0, 0);
+    if (shake > 0.2) {
+      ctx.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
+    }
+    BR.render(ctx, state, save, view);
+    BR.drawParticles(ctx, particles);
+
+    ctx.textAlign = 'center';
+    for (var j = 0; j < floaters.length; j++) {
+      var f = floaters[j];
+      ctx.globalAlpha = Math.max(0, 1 - f.t / 1.25);
+      ctx.font = '800 30px system-ui, sans-serif';
+      ctx.lineWidth = 5; ctx.strokeStyle = 'rgba(29,53,87,.85)';
+      ctx.strokeText(f.text, f.x, f.y);
+      ctx.fillStyle = f.color;
+      ctx.fillText(f.text, f.x, f.y);
+    }
+    ctx.globalAlpha = 1;
+
+    if (paused) {
+      ctx.fillStyle = 'rgba(20,38,63,.72)';
+      ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = '#FFF3D6';
+      ctx.font = '800 44px system-ui, sans-serif';
+      ctx.fillText('Paused', W / 2, H / 2 - 10);
+      ctx.font = '600 24px system-ui, sans-serif';
+      ctx.fillText('Tap to keep dancing', W / 2, H / 2 + 36);
+    }
+  }
+  requestAnimationFrame(frame);
+})();
+if (typeof module !== 'undefined' && module.exports) module.exports = globalThis.BR;
+
+
+</script>
+</body>
+</html>
