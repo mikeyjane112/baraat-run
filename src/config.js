@@ -1,4 +1,7 @@
 // Baraat Run — tuning constants. Pure data, no DOM.
+// V2: harder baraat curve after a gentle opening, dhol blast, choice
+// gates, dancer types, combo tiers, streets, difficulty profiles.
+// All v1 keys are kept (values retuned where v2 asks for more bite).
 globalThis.BR = globalThis.BR || {};
 (function (BR) {
   'use strict';
@@ -14,27 +17,89 @@ globalThis.BR = globalThis.BR || {};
     PLAYER_X_MAX: 470,
     PLAYER_START_X: 270,
 
-    // Auto-run speed (px/s). Ramps SPEED0 -> SPEED_MAX over the run,
-    // with gentle sawtooth rest beats and a brief ease after each venue.
+    // Auto-run speed (px/s). V1 was 250 -> 380 over ~2000m, which read
+    // as "too simplistic": by 60s you were only doing ~270. V2 keeps
+    // SPEED0 (tutorial timings are scripted around it), holds a gentle
+    // opening, then ramps to a much higher ceiling by ~2 minutes.
+    // Curve shape lives in logic.js BR.difficultyAt; constants here:
+    //   t<=SPEED_GENTLE_T : SPEED0 + span*GENTLE_FRAC*(t/GENTLE_T)^2
+    //   then ease to SPEED_MAX at SPEED_RAMP_T.
     SPEED0: 250,
-    SPEED_MAX: 380,
-    SPEED_RAMP_PX: 100000, // ~2000m to reach full speed
+    SPEED_MAX: 460, // v1: 380
+    SPEED_RAMP_PX: 45000, // v1: 100000 (kept for compat; curve is time-based)
+    SPEED_GENTLE_T: 30, // first ~30s stay gentle (tutorial: 60s grace)
+    SPEED_RAMP_T: 120, // full speed by ~2min of curve time
+    SPEED_GENTLE_FRAC: 0.12, // only 12% of the span during the gentle part
+    STREET_SPEED_STEP: 8, // +px/s per street after the first...
+    STREET_SPEED_CAP: 40, // full-rate cap (reached street 6)...
+    STREET_SPEED_STEP_LATE: 3, // ...then +3/street forever (no flatten)
 
     // Mood (0..100) drains per second; venues refill it, chai tops it up.
-    // At 1.3/s a 45-60s venue leg costs ~60-78 mood before join bonuses,
-    // so banking (or a chai) matters but a clean leg never starves you.
-    MOOD_DRAIN: 1.3,
-    JOIN_MOOD: 2,
+    // V2 base 1.65 (v1: 1.3), scaled by difficulty profile, street and
+    // curve-time factor in logic (gentle early, ~1.95/s late on baraat).
+    // A 35-45s venue leg at speed costs ~55-75 mood before join bonuses,
+    // so banking/chai/blast coins matter, but a clean leg never starves.
+    MOOD_DRAIN: 2.05, // anti-snowball pass: was 1.65, join mood no longer pins 100
+    MOOD_GENTLE_MULT: 0.72, // curve t < 30
+    MOOD_MID_MULT: 0.95, // curve t < 60
+    MOOD_LATE_MULT: 1.08, // curve t < 90
+    MOOD_MAX_MULT: 1.18, // curve t >= 90
+    STREET_MOOD_STEP: 0.06, // +6% drain per street...
+    STREET_MOOD_CAP: 0.36, // full-rate cap (reached street 7)...
+    STREET_MOOD_STEP_LATE: 0.02, // ...then +2%/street forever
+    JOIN_MOOD: 1,
     CHAI_MOOD: 35,
-    HIT_MOOD: 5,
+    HIT_MOOD: 8, // head hits sting mood too (no-dodge tax)
 
-    // Venue gate spacing in world px: 45-60s of travel at SPEED0.
+    // Venue gate spacing in world px. At v2 speeds a leg is ~30-45s.
     VENUE_GAP: [11250, 15000],
 
-    // Conga line.
+    // Conga line. LINE_CAP is a hard effective cap: joins past it
+    // convert to OVERFLOW_COINS instead of growing the line, so a
+    // no-dodge centre run cannot snowball to line 55-79 / thousands
+    // of coins. MULT_CAP 3 (was 6): line length already pays via
+    // valueSum, a x6 multiplier on top double-counted it.
     DANCER_SPACING: 34,
     TRAIL_STEP: 6, // record head path every ~6px
-    MULT_CAP: 6, // lineMultiplier cap: 1 + floor(line/5), max x6
+    LINE_CAP: 30,
+    OVERFLOW_COINS: 2, // per dancer who would join past LINE_CAP
+    MULT_CAP: 3, // lineMultiplier cap: 1 + floor(line/5), max x3
+    // Bank payout soft cap: first BANK_VALUE_SOFT of valueSum pays
+    // full, excess pays BANK_VALUE_EXCESS fraction (before mults).
+    // Line-10 bank math is unchanged; a capped 30-line no longer
+    // pays ~400+ coins per venue.
+    BANK_VALUE_SOFT: 10,
+    BANK_VALUE_EXCESS: 0.1,
+    // Total pre-shop bank multiplier cap: lineMult x tierMult x gate
+    // coinMult is capped here, so gate x2 + DHAMAKA tier (x3 x1.6 x2
+    // = x9.6) cannot overwhelm the soft value cap. x7.5 keeps the
+    // line-10/Baraat-tier/gate bank (x3 x1.25 x2) exactly as before;
+    // only the DHAMAKA+gate excess is trimmed. Shop coinMult (earned)
+    // applies on top of the capped product.
+    BANK_MULT_CAP: 7.5,
+    // Ghost dancers (shed scatter / bank pour-in, drawn by render):
+    // logic-owned state.ghosts, hard-capped so a 30-line bank is the
+    // worst case and the pool can never grow unbounded.
+    GHOST_CAP: 30,
+    GHOST_T: 0.9, // seconds a ghost lives (render fades by life/maxLife)
+
+    // Dancer types (v2). value = banked-coin weight at a venue (people
+    // banked still counts heads). kid: small, feeds combo on join.
+    // aunty: worth 3. vip: worth 5 and widens join radius while in line.
+    // uncle: worth 2 but wobbles your steering briefly on join.
+    DANCER_VALUES: { normal: 1, kid: 1, aunty: 3, vip: 5, uncle: 2 },
+    // SINGLE SOURCE for dancer value+scale: spawn stamps e.value /
+    // e.scale from these tables and logic copies them onto the line.
+    // e.scale / line scale is the FINAL render scale (render must
+    // not multiply by its own kind scale again).
+    DANCER_SCALES: { normal: 1, kid: 0.72, aunty: 1.15, vip: 1.1, uncle: 1.05 },
+    // Join mood is small and logic applies diminishing returns as
+    // the line grows past 15 (see joinMoodGain in logic.js), so
+    // mood is a real clock instead of pinned at 100.
+    DANCER_JOIN_MOOD: { normal: 1, kid: 1, aunty: 2, vip: 3, uncle: 1.5 },
+    VIP_JOIN_BONUS_R: 36, // extra join radius while a VIP is in the line
+    WOBBLE_T: 2.5, // uncle steering wobble duration (s)
+    WOBBLE_PUSH: 150, // px/s sinusoidal steering push while wobbling
 
     // Forgiving radii (px). Head hitbox is much smaller than the sprite.
     HEAD_R: 16,
@@ -43,7 +108,7 @@ globalThis.BR = globalThis.BR || {};
     DJ_JOIN_R: 72, // join radius while DJ zone is active
     MAGNET_R: 138, // join radius while garland magnet is active
     PICKUP_R: 44,
-    NEAR_BAND: 58, // extra clearance beyond a hit that still counts "WAH!"
+    NEAR_BAND: 50, // v1: 58 — slightly narrower safety, near-miss still fair
 
     // Steering feel: drag is eased toward targetX, keys steer directly.
     STEER_SPEED: 450, // px/s at full key steer
@@ -51,14 +116,91 @@ globalThis.BR = globalThis.BR || {};
     DRAG_GAIN: 11, // 1/s proportional gain toward targetX
     STEER_EASE: 14, // 1/s velocity easing (no snapping, no ice rink)
 
+    // Dhol blast (v2 verb): tap / Space / blast button. Shockwave pulls
+    // dancers in radius into the line and clears soft hazards; hard
+    // hazards are pushed + stunned (non-colliding) briefly. Tapping on
+    // the beat cuts the cooldown and pays bonus coins + combo.
+    BLAST_CD: 4, // seconds between blasts
+    BLAST_R: 205, // shockwave radius around the head
+    BLAST_MAX_JOINS: 6, // was 12: blast gathered a whole leg at once // cap dancers pulled in by one blast
+    BLAST_ONBEAT_CD_MULT: 0.6, // on-beat tap: cooldown cut by 40%
+    ONBEAT_WINDOW: 0.15, // beatPhase <0.15 or >0.85 counts on-beat
+    ONBEAT_COINS: 1, // base bonus, +1 per streak step (capped): was 5/+2,
+    ONBEAT_STREAK_COIN_CAP: 0, // flat +1: perfect on-beat spam paid ~900/run
+    NEAR_COIN_CAP: 4, // near-miss coin award = min(combo, this)
+    STUN_T: 2.5, // hard hazards stunned/pushed by a blast (s)
+    STUN_PUSH: 40, // px a stunned hazard is shoved sideways
+
+    // Choice gates (v2): steer through one side, only that side applies.
+    GATE_DANCERS: 5, // 'dancers' side: +5 join instantly
+    GATE_COIN_MULT: 2, // 'coins' side: x2 coins at the NEXT bank
+
+    // Shield pickup / gate side: absorbs one head hit, then gone.
+    SHIELD_T: 20, // seconds a held shield lasts if unused
+
+    // Combo + tiers (v2). Combo increments on near-miss / on-beat blast
+    // / gate / kid join, decays after COMBO_WINDOW without a refresh.
+    // Tier score = line length + combo*COMBO_TIER_WEIGHT.
+    COMBO_WINDOW: 5, // v1: 6 — decay a touch faster
+    COMBO_TIER_WEIGHT: 2,
+    TIERS: [
+      { level: 0, name: 'Warm-up', mult: 1, minScore: 0 },
+      { level: 1, name: 'Baraat', mult: 1.25, minScore: 8 },
+      { level: 2, name: 'Full Baraat', mult: 1.4, minScore: 16 },
+      { level: 3, name: 'DHAMAKA', mult: 1.6, minScore: 26 }
+    ],
+
+    // Difficulty profiles (v2). Multipliers on speed / mood drain /
+    // spawn density / dancers shed per head hit. 'baraat' is the new
+    // harder default curve; chill is the v1-ish comfort setting.
+    DIFFICULTIES: {
+      chill:   { name: 'chill',   label: 'Chill',   speed: 0.85, mood: 0.8,  density: 0.8,  shed: 0.8 },
+      baraat:  { name: 'baraat',  label: 'Baraat',  speed: 1,    mood: 1,    density: 1,    shed: 1 },
+      dhamaka: { name: 'dhamaka', label: 'Dhamaka', speed: 1.15, mood: 1.25, density: 1.25, shed: 1.25 }
+    },
+    DEFAULT_DIFFICULTY: 'baraat',
+    STREET_DENSITY_STEP: 0.07, // spawn density +7% per street (cap below)
+    STREET_DENSITY_CAP: 0.35,
+    DENSITY_GENTLE_MULT: 0.7, // curve t < 30: thinner street
+
+    // Silent easing: after a head hit the street breathes for a few
+    // seconds (state.easeT; spawn reads it / difficultyAt().density).
+    EASE_T: 6,
+    EASE_T_HARD: 9, // after 3+ head hits in a run, ease longer
+    EASE_SPEED_MULT: 0.92,
+    EASE_DENSITY_MULT: 0.65,
+
+    // Shed tuning: head hit sheds max(base, ceil(SHED_FRAC x line))
+    // (base +1 at high speed, all scaled by difficulty profile), so
+    // a hoarded line is fragile: line 30 sheds 6, line 20 sheds 4.
+    SHED_BASE: 3,
+    SHED_FRAC: 0.2, // proportional shed (was a nominal 12%)
+    SHED_GRACE: 2, // tutorial grace cap (gentle while learning)
+    SHED_HIGH_SPEED: 400, // px/s at/above which hits shed one extra
+    SHED_MAX: 8, // dhamaka line-30: ceil(6 x 1.25) = 8
+
+    // Moving hazards (v2) defaults when spawn omits fields. Logic moves
+    // x = baseX + sin(time*freq + phase) * amp; scooters cross with vx.
+    BARREL_AMP: 70,
+    BARREL_FREQ: 1.6,
+    SHIFTER_AMP: 90,
+    SHIFTER_FREQ: 1.1,
+    SCOOTER_VX: 170,
+    // DJ truck bass zone: pushes steering sideways while you are in it.
+    // The truck itself is a zone, not a solid (no shed for touching it).
+    DJTRUCK_ZONE_R: 150, // lateral reach of the bass push
+    DJTRUCK_ZONE_H: 190, // longitudinal reach (world px either side)
+    DJTRUCK_PUSH: 280, // px/s steering push away from the truck
+
     // Timers (seconds).
-    INVULN_T: 1.5,
+    INVULN_T: 1.25, // v1: 1.5 — less free passage after a hit
     MAGNET_T: 8,
     DJ_T: 6,
     DJ_SPEED_MULT: 1.15,
     REVIVE_T: 5,
-    COMBO_WINDOW: 6,
     TUTORIAL_GRACE_T: 60, // cannot die / mood floored for the first minute
+    TUTORIAL_CURVE_OFFSET: 30, // tutorial runs the hard curve 30s late,
+    // so the speed/mood ramp starts smoothly as grace ends at 60s.
 
     // Bazaar Pop palette. Chilli is hazard-only, marigold is reward.
     COLORS: {
@@ -79,6 +221,127 @@ globalThis.BR = globalThis.BR || {};
     },
     // Dancer outfit colours (never chilli — that reads as danger).
     PALETTE: ['#FFB627', '#0E7C7B', '#EF476F', '#7B2CBF', '#4CC9F0', '#2A9D8F', '#FF8FA3', '#4361EE']
+  };
+
+  // ---------- shop catalogue (coins only, NO real money / ads) ----------
+  // Economy basis (logic.js banking: soft-capped valueSum x lineMult
+  // (cap x3) x tierMult, LINE_CAP 30 with +2 overflow coins, small
+  // near-miss / on-beat coins; anti-snowball pass re-simmed bots):
+  //   typical skilled 180s run ~100-400 coins, not thousands.
+  // Prices are set against the ~100-coin typical run, no grind wall:
+  //   first upgrade 150        ~1-2 runs   (early hook)
+  //   first character (DJ) 350 ~3-5 runs   (contract target)
+  //   mid cosmetics/chars 600-1,250        ~6-13 runs
+  //   top character 2,000      ~20 runs    (stretch goal)
+  //   maxing one upgrade line  ~3,400-5,500 total, spread over levels
+  //     so every level is individually reachable in a few runs.
+  // Item shape: {id, cat, name, desc, price, perk, perkStats, maxLevel?,
+  // prices?}. `perk` is the human-readable line for shop cards;
+  // `perkStats` is what save.js BR.loadout aggregates (additive bonuses
+  // joinRBonus/magnetRBonus/blastRBonus/revives, multipliers moodMult/
+  // blastCdMult/coinMult/comboWindowMult; upgrade stats are PER LEVEL).
+  // Cosmetics have empty perkStats: they are looks, not power.
+  // Starter items (price 0) are owned+equipped by default in save.js.
+  BR.SHOP_ITEMS = [
+    // --- characters (starter + 4, each with a small perk) ---
+    { id: 'classic', cat: 'character', name: 'Classic Dhol Player', price: 0,
+      desc: 'The original baraat leader. Dhol, kurta, full josh.',
+      perk: 'Starter — no perk, pure skill.', perkStats: {} },
+    { id: 'dj', cat: 'character', name: 'DJ Bhai', price: 350,
+      desc: 'Headphones on, bass up. The street cannot resist the drop.',
+      perk: '+12 join radius, +18 magnet radius.',
+      perkStats: { joinRBonus: 12, magnetRBonus: 18 } },
+    { id: 'groom', cat: 'character', name: 'The Groom', price: 750,
+      desc: 'Sehra, sherwani, and a wedding that simply cannot wait.',
+      perk: 'Mood drains 8% slower.',
+      perkStats: { moodMult: 0.92 } },
+    { id: 'queen', cat: 'character', name: 'Dhol Queen', price: 1250,
+      desc: 'Her dhol blast echoes three streets over. Bow down.',
+      perk: '+30 dhol blast radius.',
+      perkStats: { blastRBonus: 30 } },
+    { id: 'bhangra', cat: 'character', name: 'Bhangra Star', price: 2000,
+      desc: 'Shoulders bouncing, crowd roaring, coins raining.',
+      perk: '+8% coins, combo window 25% longer.',
+      perkStats: { coinMult: 1.08, comboWindowMult: 1.25 } },
+
+    // --- dhol skins (starter + 3) ---
+    { id: 'dholClassic', cat: 'dhol', name: 'Classic Dhol', price: 0,
+      desc: 'Wood, rope and marigold paint. The trusty original.',
+      perk: 'Starter skin.', perkStats: {} },
+    { id: 'dholMarigold', cat: 'dhol', name: 'Marigold Dhol', price: 200,
+      desc: 'Wrapped in fresh marigold garlands, venue-ready.',
+      perk: 'Cosmetic only.', perkStats: {} },
+    { id: 'dholRoyal', cat: 'dhol', name: 'Royal Velvet Dhol', price: 450,
+      desc: 'Deep velvet, gold trim, groom-party approved.',
+      perk: 'Cosmetic only.', perkStats: {} },
+    { id: 'dholNeon', cat: 'dhol', name: 'Neon Dhol', price: 900,
+      desc: 'Glow rings that pulse with every beat of the night street.',
+      perk: 'Cosmetic only.', perkStats: {} },
+
+    // --- dancer outfit packs (starter + 2) ---
+    { id: 'outfitClassic', cat: 'outfit', name: 'Classic Baraat Outfits', price: 0,
+      desc: 'The full rainbow of kurta colours your line already rocks.',
+      perk: 'Starter pack.', perkStats: {} },
+    { id: 'outfitFestival', cat: 'outfit', name: 'Festival Outfit Pack', price: 250,
+      desc: 'Brighter pinks, teals and golds for the whole conga line.',
+      perk: 'Cosmetic only.', perkStats: {} },
+    { id: 'outfitRoyal', cat: 'outfit', name: 'Royal Baraat Pack', price: 600,
+      desc: 'Indigo, royal blue and cream — a palace procession look.',
+      perk: 'Cosmetic only.', perkStats: {} },
+
+    // --- street themes (starter + 3; render maps id -> palette) ---
+    { id: 'themeClassic', cat: 'theme', name: 'Bazaar Day', price: 0,
+      desc: 'Sunny bazaar street, marigold bunting, cream walls.',
+      perk: 'Starter theme.', perkStats: {} },
+    { id: 'themeGolden', cat: 'theme', name: 'Golden Hour', price: 300,
+      desc: 'Warm sunset glow over the whole procession route.',
+      perk: 'Cosmetic only.', perkStats: {} },
+    { id: 'themeMonsoon', cat: 'theme', name: 'Monsoon Evening', price: 750,
+      desc: 'Teal-grey skies and glistening wet streets. Mind the puddles.',
+      perk: 'Cosmetic only.', perkStats: {} },
+    { id: 'themeNeonNight', cat: 'theme', name: 'Neon Night', price: 1400,
+      desc: 'Indigo night street lit by pink and sky neon signs.',
+      perk: 'Cosmetic only.', perkStats: {} },
+
+    // --- leveled upgrades (price rises per level; prices[] is the
+    //     per-level table, price === prices[0] for shop cards) ---
+    { id: 'upMagnet', cat: 'upgrade', upgradeKey: 'magnet',
+      name: 'Garland Magnet+', price: 150, maxLevel: 5,
+      prices: [150, 270, 490, 880, 1580],
+      desc: 'A bigger welcome: dancers join from further away.',
+      perk: 'Per level: +4 join radius, +16 magnet radius.',
+      perkStats: { joinRBonus: 4, magnetRBonus: 16 } },
+    { id: 'upMood', cat: 'upgrade', upgradeKey: 'mood',
+      name: 'Chai Stamina', price: 150, maxLevel: 5,
+      prices: [150, 270, 490, 880, 1580],
+      desc: 'Kulhad chai before the run. The mood lasts longer.',
+      perk: 'Per level: mood drains 4% slower.',
+      perkStats: { moodMult: 0.96 } },
+    { id: 'upBlast', cat: 'upgrade', upgradeKey: 'blast',
+      name: 'Turbo Dhol', price: 200, maxLevel: 5,
+      prices: [200, 360, 650, 1170, 2100],
+      desc: 'Tighter skin, faster hands, quicker blasts.',
+      perk: 'Per level: blast cooldown 8% shorter.',
+      perkStats: { blastCdMult: 0.92 } },
+    { id: 'upRevive', cat: 'upgrade', upgradeKey: 'revive',
+      name: 'Encore!', price: 600, maxLevel: 2,
+      prices: [600, 1500],
+      desc: 'The baraat refuses to stop. Extra revive each run.',
+      perk: 'Per level: +1 revive per run (max 3 total).',
+      perkStats: { revives: 1 } },
+    { id: 'upCoin', cat: 'upgrade', upgradeKey: 'coin',
+      name: 'Shagun Envelope', price: 250, maxLevel: 5,
+      prices: [250, 475, 900, 1710, 3250],
+      desc: 'Generous relatives at every venue. More coins banked.',
+      perk: 'Per level: +5% coins at venues.',
+      perkStats: { coinMult: 1.05 } }
+  ];
+
+  // Starter (price 0) item per equippable category; save.js defaults
+  // owned/equipped from these and falls back to them on bad data.
+  BR.SHOP_STARTERS = {
+    character: 'classic', dhol: 'dholClassic',
+    outfit: 'outfitClassic', theme: 'themeClassic'
   };
 })(globalThis.BR);
 if (typeof module !== 'undefined' && module.exports) module.exports = globalThis.BR;

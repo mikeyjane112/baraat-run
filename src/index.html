@@ -4,19 +4,26 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#1D3557">
+<meta name="description" content="Baraat Run: Dhol Dhamaka — steer the dhol player, gather the dancing baraat, blast on the beat and bank your line at every venue.">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>Baraat Run: Dhol Dhamaka</title>
 <style>
   html,body{margin:0;padding:0;height:100%;background:#1D3557;overflow:hidden;
+    overscroll-behavior:none;position:fixed;inset:0;
     font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
     -webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
   #wrap{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;
     background:radial-gradient(120% 90% at 50% 0%,#274b7a 0%,#1D3557 55%,#14263f 100%)}
-  canvas{display:block;touch-action:none;border-radius:10px;
+  canvas{display:block;touch-action:none;border-radius:10px;background:#1D3557;
     box-shadow:0 18px 60px rgba(0,0,0,.45)}
+  noscript{color:#FFF3D6;font-weight:700;text-align:center;padding:2rem}
 </style>
 </head>
 <body>
 <div id="wrap"><canvas id="game" width="540" height="960" aria-label="Baraat Run game"></canvas></div>
+<noscript>Baraat Run needs JavaScript to play.</noscript>
 <script>
 /*__BARAAT_JS__*/
 </script>

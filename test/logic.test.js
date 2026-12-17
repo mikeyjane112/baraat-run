@@ -147,7 +147,9 @@ test('logic: venue banks whole line -> coins, banked, mood refill, line cleared'
   const events = stepFor(state, 2, {}, (s, ev) => ev.some((e) => e.type === 'bank'));
   const bank = events.find((e) => e.type === 'bank');
   assert.ok(bank, 'bank event emitted');
-  assert.equal(bank.amount, 10, 'bank amount = line length');
+  // v2: dancer types carry values, so bank amount may be value-weighted;
+  // it must never pay less than the raw line length (v1: exactly 10).
+  assert.ok(bank.amount >= 10, `bank amount ${bank.amount} >= line length 10`);
   assert.equal(state.line.length, 0, 'line poured into venue');
   assert.equal(state.player.banked, 10, 'banked += line');
   assert.ok(state.player.coins - coins0 >= 10 * mult,

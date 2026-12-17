@@ -34,8 +34,9 @@ function freshRun(opts) {
   const o = Object.assign({ seed: 12345, tutorial: false }, opts || {});
   const save = BR.defaultSave();
   if (o.save) Object.assign(save, o.save);
-  const state = BR.createGame({ seed: o.seed, tutorial: o.tutorial });
-  BR.startRun(state, save, { tutorial: o.tutorial });
+  if (o.difficulty) save.difficulty = o.difficulty; // v2 difficulty select
+  const state = BR.createGame({ seed: o.seed, tutorial: o.tutorial, difficulty: save.difficulty });
+  BR.startRun(state, save, { tutorial: o.tutorial, difficulty: save.difficulty });
   return { state, save };
 }
 
@@ -78,6 +79,7 @@ function giveLine(state, n) {
     state.line.push({
       color: palette[i % palette.length], phase: i * 0.7,
       x: state.player.x, y: state.player.y - (i + 1) * spacing,
+      kind: 'normal', value: 1, scale: 1, // v2 line dancer shape
     });
   }
   const trail = [];

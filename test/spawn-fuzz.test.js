@@ -12,15 +12,28 @@ test('spawn: makeChunk shape, entities inside street and chunk band', () => {
     assert.ok(chunk && Array.isArray(chunk.entities), 'chunk.entities array');
     assert.ok(Number.isFinite(chunk.height) && chunk.height > 0, 'chunk.height > 0');
     for (const e of chunk.entities) {
-      assert.ok(['dancer', 'obstacle', 'pickup', 'venue'].includes(e.type), `entity type ${e.type}`);
+      // v2: 'gate' choice-gate entities join the v1 types.
+      assert.ok(['dancer', 'obstacle', 'pickup', 'venue', 'gate'].includes(e.type), `entity type ${e.type}`);
       assert.ok(e.x >= 0 && e.x <= C.W, `entity x=${e.x} on screen width`);
       assert.ok(e.y >= y0 - 80 && e.y <= y0 + chunk.height + 80,
         `entity y=${e.y} within chunk [${y0}, ${y0 + chunk.height}]`);
       if (e.type === 'obstacle') {
-        assert.ok(['puddle', 'barricade', 'cow'].includes(e.kind), `obstacle kind ${e.kind}`);
+        // v2: scooter/barrel/shifter moving hazards join the v1 obstacles.
+        assert.ok(['puddle', 'barricade', 'cow', 'scooter', 'barrel', 'shifter'].includes(e.kind), `obstacle kind ${e.kind}`);
+      }
+      if (e.type === 'dancer') {
+        // v2 dancer kinds (null tolerated for v1-style plain dancers).
+        assert.ok(e.kind == null || ['normal', 'kid', 'aunty', 'vip', 'uncle'].includes(e.kind),
+          `dancer kind ${e.kind}`);
+      }
+      if (e.type === 'gate') {
+        assert.ok(['dancers', 'coins', 'magnet', 'shield'].includes(e.kind), `gate kind ${e.kind}`);
+        assert.ok(e.side === -1 || e.side === 1, `gate side ${e.side}`);
+        assert.ok(e.pairId != null, 'gate has pairId');
       }
       if (e.type === 'pickup') {
-        assert.ok(['garland', 'chai', 'dj'].includes(e.kind), `pickup kind ${e.kind}`);
+        // v2: shield pickup joins garland/chai/dj.
+        assert.ok(['garland', 'chai', 'dj', 'shield'].includes(e.kind), `pickup kind ${e.kind}`);
       }
     }
   }

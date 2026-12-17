@@ -72,3 +72,57 @@ showHowTo: bool (UI)
   save load/persist at run end + settings, restart without reload.
 - tools/build.js (coordinator): concat src modules into dist/index.html from src/index.html template
   (placeholder /*__BARAAT_JS__*/), print size, fail if external http(s):// asset refs or >200KB.
+
+## V2 CONTRACT (Phase 3 — all agents code to this)
+Modes: 'ready'|'playing'|'paused'|'revive'|'over'. Logic APIs added:
+BR.pauseGame(state)->bool (playing->paused), BR.resumeGame(state)->bool,
+BR.exitToMenu(state)->stats|null (any mode->ready, sets state.lastRun=runStats, clears coach/showHowTo, no extra banking),
+BR.dholBlast(state,beatPhase)->bool, BR.comboTier(state)->{level,name,mult},
+BR.difficultyProfile(name)->profile. stepGame input: {steer,targetX,blast,beatPhase}
+(beatPhase 0..1, 0=on beat; on-beat if phase<0.12 or >0.88; blast also via input.blast edge).
+State additions: difficulty ('chill'|'baraat'|'dhamaka', default 'baraat'), street (1+venues),
+lastRun, player:{shieldT,blastCd,blastCdMax,combo,comboT,onBeatStreak}, stats:{blasts,onBeats,gates,ch
+oiceGates,nearMisses...}. Line dancer: {color,phase,x,y,kind,value,scale}.
+Entities v2: dancer kind normal|kid|aunty|vip|uncle; obstacle kind puddle|barricade|cow|scooter|barrel|shifter
+(moving: baseX,amp,freq,phase,vx; logic updates x=baseX+sin(time*freq+phase)*amp, scooter vx crossing);
+pickup kind garland|chai|dj|shield; type 'gate' kind dancers|coins|magnet|shield with pairId,side(-1|1),w,h
+(steer through one side applies only that side, pair consumed); venue as before.
+Events v2: blast,onbeat,gate,shield,street,combo,tier + v1 events.
+Combo: player.combo increments near-miss/on-beat/gate, comboT window decays; tiers by line+combo:
+Warm-up / Baraat / Full Baraat / DHAMAKA with coin mult. Street=venues+1, theme=(street-1)%4
+(day,golden,dusk,night) for render; event street on bank. Difficulty profiles scale
+speed/moodDrain/density/shed: chill 0.85/0.8/0.8, baraat 1/1/1 (new harder curve), dhamaka 1.15/1.25/1.25.
+Audio instance adds beatPhase()->0..1 (0=on beat), beatPulse()->0..1 decay for arm sync,
+play('blast'|'gate'|'shield'|'tier'). Particles add kinds blast,ring,dust,confettiRain,spark.
+Render buttons ids v2: start,again,menu,exit,pause,resume,restart,revive,skip,mute,howto,closeHowto,
+diffChill,diffBaraat,diffDhamaka,blast (on-screen blast button bottom-right, thumb-safe).
+Paused overlay + ready menu (Play/HowTo/Sound/difficulty/best/coins/missions/lastRun) + results Menu button.
+Main: tap (short, minimal move) or Space or blast button = blast edge with audio.beatPhase();
+drag still steers (distinguish tap vs drag by movement/time); Esc/P pause toggle; visibilitychange
+auto-pause via BR.pauseGame; exit/restart/resume dispatch; difficulty persisted in save.difficulty.
+Save v1 compat: loadSave defaults difficulty='baraat', lastRun=null if absent; never break old saves.
+Bundle gate v2: <250KB. No external URLs/assets/fonts. Reduced-motion respected everywhere.
+
+## SHOP CONTRACT (Phase 3 add-on, Pratik request)
+Coins only, no real money/ads. Catalogue in config: BR.SHOP_ITEMS=[{id,cat:'character'|'dhol'|'outfit'|'theme'|'upgrade',name,desc,price,perk,maxLevel?}]
+Characters >=5: classic(starter,owned), dj, groom, queen, bhangra — distinct render outfit/accessory + small perk.
+Cosmetics: dhol skins, dancer outfit pack, street themes. Upgrades leveled price rises:
+magnet, mood, blast, revive, coin (ids upMagnet,upMood,upBlast,upRevive,upCoin).
+Save: save.shop={owned:[ids],equipped:{character,dhol,outfit,theme},upgrades:{magnet:0,mood:0,blast:0,revive:0,coin:0}}
+v1/v2 saves default owned=[classic + starter cosmetics], equipped classic etc. Defensive sanitize.
+APIs (save.js): BR.buyItem(save,id)->{ok,reason,price,level} deducts coins, grants/levels, rejects broke/maxed/owned-cosmetic;
+BR.equipItem(save,id)->bool (owned cosmetic/character only); BR.shopItem(id); BR.upgradePrice(save,id)->next price|null;
+BR.loadout(save)->{character,dhol,outfit,theme,upgrades,perks:{magnetR,moodMult,blastCdMult,revives,coinMult,joinR}}.
+Logic: startRun reads save.shop via BR.loadout if present, applies perks/upgrades (magnet radius, mood drain,
+blast cooldown, extra revives count, coin bonus) without breaking fairness/difficulty (small % only).
+Render/main: shop screen from menu+results, button ids shop, shopBack, buy:<id> encoded as id 'buy_<itemId>',
+equip_<itemId>; grid cards icon/preview+name+price+state, coin balance visible, back button. Equipped
+character/dhol/outfit/theme visibly render in game. Results shows coins earned + Shop button.
+Economy: first character ~3-5 runs of coins, top items stretch; prices documented in README.
+
+## V2 FINAL (Phase 3 complete, supersedes v1 numbers above)
+Dist 240.6KB single offline file (build tokenizer strips comments/whitespace,
+strings/regex preserved, vm syntax-checked), gate 250KB. Tests 110/110 incl.
+10,000-chunk fairness fuzz. Line cap 30, shed 20%, blast joins 6, bank mult
+cap 7.5, particles cap 220, shop 21 items, ghosts cap 30, HUD <=162px.
+Anti-slop passes 1+2 logged in SWARM-STATUS.md with weakest-5 + fixes.

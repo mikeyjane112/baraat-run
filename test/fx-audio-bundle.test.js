@@ -38,7 +38,9 @@ function stubCtx() {
 test('particles: Node-safe create/burst/update/draw for every kind', () => {
   const pool = BR.createParticles(false);
   assert.ok(pool, 'pool created');
-  for (const kind of ['petal', 'firework', 'coin', 'splash', 'confetti', 'heart']) {
+  // v2 kinds blast/ring/dust/confettiRain/spark join the v1 set.
+  for (const kind of ['petal', 'firework', 'coin', 'splash', 'confetti', 'heart',
+                      'blast', 'ring', 'dust', 'confettiRain', 'spark']) {
     assert.doesNotThrow(() => BR.burst(pool, 270, 480, kind), `burst ${kind}`);
   }
   assert.doesNotThrow(() => BR.updateParticles(pool, 1 / 60));
@@ -49,12 +51,16 @@ test('particles: Node-safe create/burst/update/draw for every kind', () => {
   if (left !== null) assert.equal(left, 0, 'all particles expired after 5s');
 });
 
-test('particles: pool capped at 140 under burst spam; reduced motion emits less', () => {
+test('particles: pool capped (v2 cap 220, was 140) under burst spam; reduced emits less', () => {
   const pool = BR.createParticles(false);
   for (let i = 0; i < 200; i++) BR.burst(pool, 270, 480, 'firework');
   const count = poolCount(pool);
   assert.ok(count !== null, 'pool exposes countable particles');
-  assert.ok(count <= 140, `cap 140 respected (${count} alive after 200 bursts)`);
+  // v2 intentionally raised the cap 140 -> 220 (blast+confettiRain headroom);
+  // assert against the exported cap when present, never above 220.
+  const cap = BR.PARTICLE_CAP || 220;
+  assert.ok(cap <= 220, `particle cap ${cap} <= 220`);
+  assert.ok(count <= cap, `cap ${cap} respected (${count} alive after 200 bursts)`);
 
   const full = BR.createParticles(false);
   const reduced = BR.createParticles(true);
@@ -68,7 +74,9 @@ test('audio: Node no-op safety — create/ensure/play/update/mute never throw', 
   const audio = BR.createAudio();
   assert.ok(audio, 'audio object created without AudioContext');
   assert.doesNotThrow(() => audio.ensure());
-  for (const name of ['join', 'hit', 'bank', 'pickup', 'wah', 'over', 'revive', 'click', 'venue']) {
+  // v2 sounds blast/gate/shield/tier join the v1 set.
+  for (const name of ['join', 'hit', 'bank', 'pickup', 'wah', 'over', 'revive', 'click', 'venue',
+                      'blast', 'gate', 'shield', 'tier']) {
     assert.doesNotThrow(() => audio.play(name), `play ${name}`);
     assert.doesNotThrow(() => audio.play(name, { combo: 3, line: 12 }), `play ${name} with opts`);
   }
@@ -85,13 +93,13 @@ test('audio: Node no-op safety — create/ensure/play/update/mute never throw', 
   assert.equal(audio.muted, false);
 });
 
-test('bundle: dist/index.html offline + <200KB (guarded; coordinator owns build)', (t) => {
+test('bundle: dist/index.html offline + <250KB v2 gate (guarded; coordinator owns build)', (t) => {
   const dist = path.join(__dirname, '..', 'dist', 'index.html');
   if (!fs.existsSync(dist)) return t.skip('dist/index.html not built yet');
   const html = fs.readFileSync(dist, 'utf8');
   const kb = Buffer.byteLength(html) / 1024;
   t.diagnostic(`dist/index.html ${kb.toFixed(1)}KB`);
-  assert.ok(kb < 200, `bundle ${kb.toFixed(1)}KB < 200KB`);
+  assert.ok(kb < 250, `bundle ${kb.toFixed(1)}KB < 250KB (v2 gate; was 200KB in v1)`);
   assert.ok(!/(src|href)\s*=\s*["']https?:\/\//i.test(html), 'no external asset refs');
   assert.ok(!/@import\s+url\(https?:/i.test(html), 'no external CSS imports');
 });
