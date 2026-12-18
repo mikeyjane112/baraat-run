@@ -5,7 +5,7 @@ const vm = require('vm');
 
 const root = path.join(__dirname, '..');
 const ORDER = ['config', 'rng', 'collide', 'save', 'meta', 'spawn', 'logic',
-               'particles', 'audio', 'render', 'main'];
+               'particles', 'dholloop', 'audio', 'render', 'main'];
 
 // Bundle diet tokenizer: drops comments, blank lines, indentation and
 // spaces around {}()[];, while preserving strings and regex literals
@@ -113,7 +113,7 @@ if (external) throw new Error('external references found: ' + external.join(', '
 
 const bytes = Buffer.byteLength(html, 'utf8');
 const kb = (bytes / 1024).toFixed(1);
-if (bytes > 280 * 1024) throw new Error('bundle too big: ' + kb + 'KB > 280KB');
+if (bytes > 450 * 1024) throw new Error('bundle too big: ' + kb + 'KB > 450KB');
 
 fs.mkdirSync(path.join(root, 'dist'), { recursive: true });
 const out = path.join(root, 'dist', 'index.html');

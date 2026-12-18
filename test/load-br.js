@@ -1,7 +1,7 @@
 'use strict';
 /* Shared loader + helpers for the Baraat Run QA suite.
    Loads src modules in build order (config,rng,collide,save,meta,spawn,
-   logic,particles,audio) exactly as ARCHITECTURE.md / tools/build.js
+   logic,particles,dholloop,audio) exactly as ARCHITECTURE.md / tools/build.js
    specify; each attaches to global BR. Tests assert the contract,
    reading tuning from BR.CONFIG.
    v3: 'meta' is OPTIONAL at load time — while the Phase 4 swarm is still
@@ -13,7 +13,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const SRC = path.join(__dirname, '..', 'src');
-const ORDER = ['config', 'rng', 'collide', 'save', 'meta', 'spawn', 'logic', 'particles', 'audio'];
+const ORDER = ['config', 'rng', 'collide', 'save', 'meta', 'spawn', 'logic', 'particles', 'dholloop', 'audio'];
 const OPTIONAL = ['meta'];
 
 const missing = ORDER.filter((m) => !OPTIONAL.includes(m) &&

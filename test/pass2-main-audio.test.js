@@ -71,8 +71,8 @@ test('pass2 tap: press on beat, release +60/+120/+200ms still judged on-beat', (
   for (const releaseMs of [60, 120, 200]) {
     const judged = BR.tapBeatPhase(0, 3, releaseMs);
     assert.equal(judged, 0, `release +${releaseMs}ms judged at press phase`);
-    assert.ok(onBeat(judged, 0.15), 'on-beat under the widened 0.15 window');
-    assert.ok(!onBeat(releaseMs / 429, 0.15) || releaseMs === 60,
+    assert.ok(onBeat(judged, 0.18), 'on-beat under the Phase 6 0.18 window');
+    assert.ok(!onBeat(releaseMs / 429, 0.18) || releaseMs === 60,
       'release-time judging would have missed the slower releases');
   }
   // Integration: logic credits the on-beat for a slow release.
@@ -87,7 +87,7 @@ test('pass2 tap: drag/long-press is not a tap; unknown phase stays off-beat', ()
   assert.equal(BR.tapBeatPhase(undefined, 3, 100), 0.5, 'unknown = safely off-beat');
   assert.equal(BR.tapBeatPhase(NaN, 3, 100), 0.5);
   assert.ok(Math.abs(BR.tapBeatPhase(-0.05, 3, 100) - 0.95) < 1e-9, 'wraps');
-  assert.ok(onBeat(BR.tapBeatPhase(0.93, 3, 150), 0.15), 'just-before-beat press counts');
+  assert.ok(onBeat(BR.tapBeatPhase(0.93, 3, 150), 0.18), 'just-before-beat press counts');
 });
 
 /* ---- 2. latency compensation ------------------------------------- */
@@ -112,7 +112,7 @@ test('pass2 latency: tap when the beat is HEARD reads phase ~0 (fake ctx)', () =
     assert.ok(audio.beatPhase() < 0.02,
       `heard-beat phase ${audio.beatPhase()} ~0, not ${(0.12 / 0.5).toFixed(2)}`);
     ctx.outputLatency = 0;           // same instant, no compensation
-    assert.ok(audio.beatPhase() > 0.15, 'uncompensated would read late/off-beat');
+    assert.ok(audio.beatPhase() > 0.18, 'uncompensated would read late/off-beat');
   });
 });
 

@@ -72,8 +72,8 @@ decent line already built. Record 3–4 attempts, use the cleanest split.
 The dhol isn't background music. It's the controller. 🥁
 
 Tap for a blast — tap exactly ON the beat and it pulls dancers in from
-further, pays bonus coins, and recharges faster. The whole soundtrack is
-synthesized in code, keherwa pattern and all. No audio files.
+further, pays bonus coins, and recharges faster. And that groove is a
+real Indian dhol recording, keherwa pattern and all.
 
 Baraat Run — free + offline, link in bio.
 ```

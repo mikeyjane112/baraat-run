@@ -144,7 +144,7 @@ var tabItems=shopItems(shopTabOf(state)); tabItems.forEach(function(item,i){var 
 var owned=item.cat!=='upgrade'&&shopOwned(save,item.id);
 out.push({id:(owned?'equip_':'buy_')+item.id,x:c.x+14,y:c.y+c.h-54,w:200,h:46,
 label:owned?(shopEquipped(save,item)?'EQUIPPED':'EQUIP'):'BUY'});}); return out;}function btnRects(state, save) { var mode = (state && state.mode) || 'ready'; var muted = !!(save && save.muted);
-  if (state && state.showHowTo) { return [{ id: 'closeHowto', x: 140, y: 800, w: 260, h: 64, label: 'GOT IT!' }]; }
+  if (state && state.showHowTo) { return [{ id: 'closeHowto', x: 140, y: 728, w: 260, h: 60, label: 'GOT IT!' }]; }
   if (state && state.showShop) return shopBtns(state, save);
   var scr = state && state.screen; var backBtn = { id: 'screenBack', x: 44, y: 38, w: 92, h: 52, label: 'BACK' };
   if (scr === 'daily') return [backBtn, { id: 'dailyPlay', x: 70, y: 800, w: 400, h: 76, label: 'PLAY DAILY' }];
@@ -1718,39 +1718,43 @@ W/2,884,fresh?(state.shopMsgKind==='err'?'#C9184A':C.teal):SLATE, 800,17,'center
   text(ctx, title, 150, y - 13, C.indigo, 900, 20.5, 'left', 322);
   text(ctx, body, 150, y + 15, SLATE, 700, 16.5, 'left', 324); }
 function howToScr(ctx, C, t, btns, reduced) { dim(ctx, 0.62); panel(ctx, C, 44, 64, 452, 824);
-  text(ctx, 'HOW TO PLAY', W / 2, 122, C.indigo, 900, 40); howRow(ctx, C, 186, function (x, y) {
+  text(ctx, 'HOW TO PLAY', W / 2, 118, C.indigo, 900, 40); howRow(ctx, C, 178, function (x, y) {
     line(ctx, x - 26, y, x + 26, y, C.teal, 6);
     ctx.beginPath(); ctx.moveTo(x - 26, y); ctx.lineTo(x - 14, y - 9); ctx.lineTo(x - 14, y + 9); ctx.closePath();
     ctx.fillStyle = C.teal; ctx.fill();
     ctx.beginPath(); ctx.moveTo(x + 26, y); ctx.lineTo(x + 14, y - 9); ctx.lineTo(x + 14, y + 9); ctx.closePath();
     ctx.fillStyle = C.teal; ctx.fill(); circle(ctx, x, y + 2, 11, '#C68642');
-  }, 'Drag to steer', 'One thumb. The dhol leads, the line follows.'); howRow(ctx, C, 268, function (x, y) {
+  }, 'Drag to steer', 'One thumb. The dhol leads, the line follows.'); howRow(ctx, C, 256, function (x, y) {
     person(ctx, C, x - 14, y + 8, 0.62, C.teal, 2, t, { kind: 'aunty', reduced: reduced });
     person(ctx, C, x + 22, y + 10, 0.5, C.pink, 5, t, { kind: 'kid', reduced: reduced });
-  }, 'Collect dancers', 'Aunties, kids, VIPs, uncles — all join the line.'); howRow(ctx, C, 350, function (x, y) {
+  }, 'Collect dancers', 'Aunties, kids, VIPs, uncles — all join the line.'); howRow(ctx, C, 334, function (x, y) {
     ctx.save(); ctx.translate(x, y); ctx.rotate(-0.12); rr(ctx, -26, -14, 52, 28, 12); ctx.fillStyle = '#9A5B23'; ctx.fill();
     ellipse(ctx, -26, 0, 6.5, 14, C.cream); ellipse(ctx, 26, 0, 6.5, 14, C.cream); ctx.restore();
     note(ctx, x + 24, y - 16, 9, C.marigold); }, 'Tap = dhol blast', 'Tap (or the DHOL button) ON THE BEAT to scatter hazards.');
-  howRow(ctx, C, 432, function (x, y) { rr(ctx, x - 30, y - 26, 27, 52, 8);
+  howRow(ctx, C, 412, function (x, y) { rr(ctx, x - 30, y - 26, 27, 52, 8);
     ctx.save(); ctx.globalAlpha = 0.4; ctx.fillStyle = C.teal; ctx.fill(); ctx.restore();
     ctx.lineWidth = 3; ctx.strokeStyle = C.teal; ctx.stroke(); rr(ctx, x + 3, y - 26, 27, 52, 8);
     ctx.save(); ctx.globalAlpha = 0.4; ctx.fillStyle = C.marigold; ctx.fill(); ctx.restore();
     ctx.lineWidth = 3; ctx.strokeStyle = '#B96A1B'; ctx.stroke(); text(ctx, '+5', x - 16, y + 1, C.indigo, 900, 17);
     coin(ctx, C, x + 16, y, 10); }, 'Choice gates', 'Steer through ONE side: dancers, coins, magnet, shield.');
-  howRow(ctx, C, 514, function (x, y) { warnSign(ctx, C, x, y - 4, 1.5);
+  howRow(ctx, C, 490, function (x, y) { warnSign(ctx, C, x, y - 4, 1.5);
   }, 'Avoid chilli hazards', 'Puddles, barricades, the cow — and moving scooters!');
-  howRow(ctx, C, 596, function (x, y) { flower(ctx, x - 14, y - 10, 11, C.marigold, C.pink);
+  howRow(ctx, C, 568, function (x, y) { flower(ctx, x - 14, y - 10, 11, C.marigold, C.pink);
     flower(ctx, x + 14, y - 10, 11, C.cream, C.pink); text(ctx, 'WEDDING', x, y + 18, C.indigo, 900, 15);
   }, 'Bank at the venue', 'Pour the whole line in: coins, full mood, next street.');
-  howRow(ctx, C, 678, function (x, y) { rr(ctx, x - 24, y - 24, 48, 48, 13); ctx.fillStyle = C.indigo; ctx.fill();
+  howRow(ctx, C, 646, function (x, y) { rr(ctx, x - 24, y - 24, 48, 48, 13); ctx.fillStyle = C.indigo; ctx.fill();
     rr(ctx, x - 11, y - 13, 8, 26, 3); ctx.fillStyle = C.cream; ctx.fill();
     rr(ctx, x + 3, y - 13, 8, 26, 3); ctx.fillStyle = C.cream; ctx.fill();
   }, 'Pause & exit', 'Tap the pause button (or Esc/P) to pause or exit.');
-  text(ctx, 'Longer line + combo = bigger tiers… DHAMAKA awaits!', W / 2, 734, C.teal, 800, 17.5, 'center', 400);
-  coin(ctx, C, 118, 764, 11);
-  text(ctx, 'Earn coins, spend them in the Baraat Bazaar shop.', W / 2 + 14, 765, C.indigo, 800, 16.5, 'center', 380);
+  text(ctx, 'Longer line + combo = bigger tiers… DHAMAKA awaits!', W / 2, 682, C.teal, 800, 17.5, 'center', 400);
+  coin(ctx, C, 118, 708, 11);
+  text(ctx, 'Earn coins, spend them in the Baraat Bazaar shop.', W / 2 + 14, 709, C.indigo, 800, 16.5, 'center', 380);
   button(ctx, C, findBtn(btns, 'closeHowto'), 'primary', null);
-  text(ctx, 'Privacy: no data collected — progress stays on this device.', W / 2, 880, SLATE, 700, 12.5, 'center', 420); }
+  // CC BY 3.0 attribution for the real dhol recording (full credit +
+  // license link in AUDIO-CREDITS.md). Two small footer lines.
+  text(ctx, 'Dhol: "DHOL BEAT.wav" by Johnny Kalsi, The Dhol Foundation', W / 2, 812, SLATE, 700, 12.5, 'center', 420);
+  text(ctx, '— CC BY 3.0 (trimmed & looped).', W / 2, 830, SLATE, 700, 12.5, 'center', 420);
+  text(ctx, 'Privacy: no data collected — progress stays on this device.', W / 2, 856, SLATE, 700, 12.5, 'center', 420); }
 function speedLines(ctx, C, player, t, reduced) { if (reduced) return; var speed = num(player && player.speed, 0);
   var intensity = clamp((speed - 330) / 160, 0, 1); if (intensity <= 0) return; ctx.save();
   ctx.globalAlpha = 0.16 + intensity * 0.3; ctx.strokeStyle = C.cream; ctx.lineCap = 'round';

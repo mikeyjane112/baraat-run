@@ -1,4 +1,10 @@
-// Baraat Run — audio.js (v2 realistic dhol synthesis, zero audio files)
+// Baraat Run — audio.js (Phase 6: real dhol sample + synth fallback)
+// Groove bed is the embedded real recording (BR.DHOL_LOOP, Johnny
+// Kalsi / The Dhol Foundation, CC BY 3.0 — see AUDIO-CREDITS.md):
+// decoded once on ensure(), wrap-trimmed, looped at playbackRate
+// bpm/162; synth core strokes switch off while it plays, manjira/
+// clap/crowd/riff layers stay (trimmed ~-3dB). Until decode lands —
+// or forever, if it fails — the synth keherwa below carries the game.
 // Lazy AudioContext on ensure(); complete no-op without one (Node).
 // Dhol: bass dagga pitch-drops ~90->55Hz + octave harmonic (phone-
 // audible body) + inharmonic membrane modes + hand slap; treble tilli
@@ -64,12 +70,35 @@ globalThis.BR = globalThis.BR || {};
     return b * (1 + BR.humanize(amt, rng));
   };
 
-  // Tempo: 124 bpm base, + up to 12 for run speed (250->380+ px/s),
+  // Tempo (matra bpm, Phase 6): 154 base around the sample's native
+  // 162, + up to 12 for run speed, + up to 8 for line length.
   BR.dholTempo = function (speed, line) {
     var sp = isNum(speed) ? speed : 250;
     var ln = isNum(line) ? line : 0;
-    var bpm = 124 + clamp((sp - 220) / 220, 0, 1) * 12 + clamp(ln / 30, 0, 1) * 8;
-    return clamp(bpm, 112, 148);
+    var bpm = 154 + clamp((sp - 220) / 220, 0, 1) * 12 + clamp(ln / 30, 0, 1) * 8;
+    return clamp(bpm, 144, 174);
+  };
+
+  // Sample playbackRate for a target bpm (native 162), clamped so the
+  // pitch shift stays musical: 144-174 bpm maps to ~0.89-1.07.
+  BR.sampleRateFor = function (bpm) {
+    var native = (BR.DHOL_LOOP && BR.DHOL_LOOP.bpm) || 162;
+    return clamp((isNum(bpm) ? bpm : native) / native, 0.89, 1.08);
+  };
+
+  // Beat phase (0 = dha) at a position inside the sample loop, and
+  // which matra (0..15) that position falls in. Pure; 0.5/-1 unknown.
+  BR.loopPhaseAt = function (loopPos) {
+    var D = BR.DHOL_LOOP;
+    if (!D || !isNum(loopPos)) return 0.5;
+    var x = (loopPos - D.dhaOffset) / (D.loopDur / D.beats);
+    return x - Math.floor(x);
+  };
+  BR.loopMatraAt = function (loopPos) {
+    var D = BR.DHOL_LOOP;
+    if (!D || !isNum(loopPos)) return -1;
+    var x = Math.floor((loopPos - D.dhaOffset) / (D.loopDur / D.beats));
+    return ((x % D.beats) + D.beats) % D.beats;
   };
 
   // Output latency (s) to subtract from ctx time so phase matches
@@ -100,7 +129,14 @@ globalThis.BR = globalThis.BR || {};
     var musicVerb = null, sfxVerb = null;
     var musicVerbSend = null, sfxVerbSend = null; // shared lean sends
     var nextStepTime = 0, step = 0, gateOpen = false, gateLevel = 0;
-    var bpm = 116, joinStreak = 0, lastJoinAt = -10, hiddenFlag = false;
+    var bpm = 148, joinStreak = 0, lastJoinAt = -10, hiddenFlag = false;
+    // Real-dhol sample engine state. Anchor maps ctx time -> loop
+    // position: loopPos(t) = anchorLoopPos + (t-anchorCtxT)*rate.
+    var sampleGain = null, loopBuf = null, oneShots = {};
+    var decodeStarted = false, sampleReady = false, sampleFailed = false;
+    var loopSrc = null, dyingSrc = null, sampleActive = false;
+    var anchorCtxT = 0, anchorLoopPos = 0, sampleRate = 1;
+    var savedLoopPos = 0, lastRateCheckT = -9;
     var bankFillAt = -9, fillEndT = -1; // last bank fill / fill Dha time
     // Lookahead means some are in the future; phase reads the latest
     var beats = [];
@@ -109,7 +145,8 @@ globalThis.BR = globalThis.BR || {};
       muted: false,
       ensure: ensure, setMuted: setMuted, play: play, update: update,
       beatPhase: beatPhase, beatPulse: beatPulse,
-      setHidden: setHidden, stepIndex: function () { return step; }
+      setHidden: setHidden, stepIndex: function () { return step; },
+      sampleState: sampleState
     };
 
     function ensure() {
@@ -161,6 +198,12 @@ globalThis.BR = globalThis.BR || {};
           // instead of a fresh verb gain + panner per voice.
           musicVerbSend = ctx.createGain(); musicVerbSend.gain.value = 0.3;
           musicVerbSend.connect(musicVerb);
+          // Sample bed: through the music gate (ducking + menu level
+          // apply) with a small verb send so it sits in the street.
+          sampleGain = ctx.createGain(); sampleGain.gain.value = 0.85;
+          sampleGain.connect(musicGate);
+          var sampleVerb = ctx.createGain(); sampleVerb.gain.value = 0.08;
+          sampleGain.connect(sampleVerb); sampleVerb.connect(musicVerb);
           sfxVerbSend = ctx.createGain(); sfxVerbSend.gain.value = 0.22;
           sfxVerbSend.connect(sfxVerb);
 
@@ -170,6 +213,7 @@ globalThis.BR = globalThis.BR || {};
           for (var i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
         }
         if (ctx.state === 'suspended' && ctx.resume) ctx.resume();
+        decodeSamples(); // async, once; synth groove covers the wait
         return true;
       } catch (e) { return false; }
     }
@@ -208,7 +252,10 @@ globalThis.BR = globalThis.BR || {};
     function setHidden(h) {
       hiddenFlag = !!h;
       try { // rAF stops when hidden: close the gate right now
-        if (hiddenFlag && ctx && gateOpen) { setMusicGate(false, ctx.currentTime); gateOpen = false; gateLevel = 0; }
+        if (hiddenFlag && ctx) {
+          stopLoop(ctx.currentTime);
+          if (gateOpen) { setMusicGate(false, ctx.currentTime); gateOpen = false; gateLevel = 0; }
+        }
       } catch (e) { /* no-op */ }
     }
 
@@ -410,6 +457,157 @@ globalThis.BR = globalThis.BR || {};
       dholTreble(at + span + 0.004, vel * 0.95, { bus: bus, lean: true });
     }
 
+    // ---- real dhol sample engine ------------------------------------
+    // Decode once on ensure(); synth groove plays until the loop is
+    // ready, then core strokes switch off and the recording carries
+    // the beat. Any failure = synth forever, never a retry loop.
+    function decodeOne(b64, ok, bad) {
+      var done = false;
+      function good(b) { if (!done) { done = true; ok(b); } }
+      function fail(e) { if (!done) { done = true; bad(e); } }
+      try {
+        var bin = atob(b64), bytes = new Uint8Array(bin.length);
+        for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        var r = ctx.decodeAudioData(bytes.buffer, good, fail);
+        if (r && typeof r.then === 'function') r.then(good, fail);
+      } catch (e) { fail(e); }
+    }
+
+    function trimLoop(buf) { // cut wrap head, exact loopDur window
+      var D = BR.DHOL_LOOP, sr = buf.sampleRate || ctx.sampleRate;
+      var start = Math.round(D.wrapHead * sr);
+      var len = Math.round(D.loopDur * sr);
+      if (!buf.length || buf.length < start + len * 0.9) throw new Error('short loop');
+      len = Math.min(len, buf.length - start);
+      var chans = buf.numberOfChannels || 1;
+      var out = ctx.createBuffer(chans, len, sr);
+      for (var c = 0; c < chans; c++) {
+        var data = buf.getChannelData(c).subarray(start, start + len);
+        if (out.copyToChannel) out.copyToChannel(data, c);
+        else out.getChannelData(c).set(data);
+      }
+      return out;
+    }
+
+    function decodeSamples() {
+      if (decodeStarted || !ctx) return;
+      decodeStarted = true;
+      var D = BR.DHOL_LOOP;
+      if (!D || !D.loop || typeof ctx.decodeAudioData !== 'function' ||
+          typeof atob !== 'function') { sampleFailed = true; return; }
+      decodeOne(D.loop, function (buf) {
+        try { loopBuf = trimLoop(buf); sampleReady = true; }
+        catch (e) { sampleFailed = true; sampleReady = false; }
+      }, function () { sampleFailed = true; sampleReady = false; });
+      ['dha', 'tilli', 'dagga'].forEach(function (name) {
+        if (D[name]) decodeOne(D[name], function (buf) { oneShots[name] = buf; },
+                               function () { /* accent just stays synth */ });
+      });
+    }
+
+    function loopPosAt(t) {
+      var D = BR.DHOL_LOOP;
+      if (!D || !sampleActive) return savedLoopPos;
+      if (t < anchorCtxT) return anchorLoopPos; // start still scheduled
+      var pos = anchorLoopPos + (t - anchorCtxT) * sampleRate;
+      return ((pos % D.loopDur) + D.loopDur) % D.loopDur;
+    }
+
+    function startLoop(at, offset) {
+      try {
+        if (dyingSrc) { try { dyingSrc.stop(); } catch (e) { /* gone */ } dyingSrc = null; }
+        var src = ctx.createBufferSource();
+        src.buffer = loopBuf; src.loop = true;
+        if (src.playbackRate) src.playbackRate.value = sampleRate;
+        src.connect(sampleGain);
+        sampleGain.gain.cancelScheduledValues(at);
+        sampleGain.gain.setValueAtTime(0.0001, at); // fade in over synth tail
+        sampleGain.gain.setTargetAtTime(0.85, at, 0.04);
+        src.start(at, offset);
+        anchorCtxT = at; anchorLoopPos = offset;
+        loopSrc = src; sampleActive = true;
+        bpm = BR.DHOL_LOOP.bpm * sampleRate; // layers locked to sample
+        lastRateCheckT = at;
+      } catch (e) { sampleActive = false; loopSrc = null; sampleFailed = true; }
+    }
+
+    function stopLoop(now) { // pause/hidden/revive/muted-menu
+      if (!sampleActive || !loopSrc) return;
+      savedLoopPos = now >= anchorCtxT ? loopPosAt(now) : anchorLoopPos;
+      try {
+        sampleGain.gain.cancelScheduledValues(now);
+        sampleGain.gain.setTargetAtTime(0.0001, now, 0.015);
+        loopSrc.stop(now + 0.07);
+      } catch (e) { try { loopSrc.stop(); } catch (e2) { /* gone */ } }
+      dyingSrc = loopSrc; loopSrc = null; sampleActive = false;
+    }
+
+    // Start (or resume) the loop aligned to the scheduler grid so
+    // manjira/clap/crowd layers land on the recording's dha.
+    function startLoopAligned(now) {
+      if (!sampleReady || sampleFailed || sampleActive || !loopBuf) return;
+      var D = BR.DHOL_LOOP, matra = D.loopDur / D.beats;
+      sampleRate = BR.sampleRateFor(bpm);
+      if (nextStepTime === 0 || nextStepTime < now - 0.25) {
+        // Scheduler was stopped too: restart at the recorded offset
+        // (phase preserved) and rebase the grid onto the next dha.
+        var startT = now + 0.03, offset = savedLoopPos % D.loopDur;
+        startLoop(startT, offset);
+        if (!sampleActive) return;
+        var toDha = (((D.dhaOffset - offset) % matra) + matra) % matra;
+        var dhaT = startT + toDha / sampleRate;
+        if (dhaT < startT + 0.02) dhaT += matra / sampleRate;
+        if (step % 2 !== 0) step++; // next step = on-beat dha
+        nextStepTime = dhaT; beats.length = 0; fillEndT = -1;
+      } else {
+        // Scheduler running (synth groove): quantise to its next
+        // on-beat, starting one tilli->dha lead-in earlier, at the
+        // matra nearest the recorded position.
+        var beatDur = 60 / bpm;
+        var beatT = (step % 2 === 0) ? nextStepTime : nextStepTime + beatDur / 2;
+        var guard = 0;
+        while (beatT - D.dhaOffset / sampleRate < now + 0.02 && guard++ < 8) beatT += beatDur;
+        if (beatT > now + 1.2) { startLoop(now + 0.03, savedLoopPos % D.loopDur); return; }
+        var k = ((Math.round((savedLoopPos - D.dhaOffset) / matra) % D.beats) + D.beats) % D.beats;
+        startLoop(beatT - D.dhaOffset / sampleRate, k * matra);
+      }
+    }
+
+    // Tempo following: re-anchor, then ramp rate (tau 0.08). Checked
+    // at most ~4x/sec and only when the move exceeds ~0.5 bpm.
+    function maybeUpdateRate(now, desiredBpm) {
+      if (!sampleActive || now - lastRateCheckT < 0.25) return;
+      lastRateCheckT = now;
+      var want = BR.sampleRateFor(desiredBpm);
+      if (Math.abs(want - sampleRate) * BR.DHOL_LOOP.bpm < 0.5) return;
+      anchorLoopPos = loopPosAt(now); anchorCtxT = now; sampleRate = want;
+      bpm = BR.DHOL_LOOP.bpm * want;
+      try {
+        if (loopSrc && loopSrc.playbackRate) {
+          if (loopSrc.playbackRate.setTargetAtTime) {
+            loopSrc.playbackRate.setTargetAtTime(want, now, 0.08);
+          } else loopSrc.playbackRate.value = want;
+        }
+      } catch (e) { /* rate stays; phase anchor still truthful */ }
+    }
+
+    function sampleHit(name, gain, at) { // layered one-shot accent
+      var buf = oneShots[name];
+      if (!buf || sampleFailed || !ctx) return;
+      try {
+        var src = ctx.createBufferSource(); src.buffer = buf;
+        var g = ctx.createGain(); g.gain.value = gain;
+        src.connect(g); g.connect(sfxBus); g.connect(sfxVerbSend);
+        src.start(at || ctx.currentTime);
+      } catch (e) { /* accent is optional */ }
+    }
+
+    function sampleState() {
+      return { ready: sampleReady, failed: sampleFailed, active: sampleActive,
+        rate: sampleRate, bpm: ((BR.DHOL_LOOP && BR.DHOL_LOOP.bpm) || 162) * sampleRate,
+        loopPos: ctx ? loopPosAt(ctx.currentTime) : savedLoopPos };
+    }
+
     // ---- one-shot sounds ----------------------------------------------
     function play(name, opt) {
       try {
@@ -432,6 +630,7 @@ globalThis.BR = globalThis.BR || {};
             var rung = Math.max(combo, Math.floor((+o.line || 0) / 2), joinStreak) +
               Math.min(3, Math.floor(((+o.count || 1) - 1) / 3)); // coalesced multi-join sings higher
             joinStreak = Math.min(joinStreak + 1, SCALE.length - 1);
+            sampleHit('tilli', 0.35, now); // real skin under the chime
             manjira(sfxBus, now, note(1568, rung), 0.16, 0.2);
             tone(sfxBus, 'sine', note(523, rung) * 0.5, note(523, rung), now, 0.14, 0.12);
             dholTreble(now, 0.35, { bus: sfxBus }); // dancer lands on the skin
@@ -459,6 +658,7 @@ globalThis.BR = globalThis.BR || {};
 
           case 'blast': {
             duckMusic(now, 0.45, 0.3);
+            sampleHit('dagga', 0.7, now); // real bass head on the blast
             var onBeat = !!(o.onBeat || o.onbeat);
             dholBass(now, 1.22, { bus: sfxBus, verb: 0.5 });
             tone(sfxBus, 'sine', 150, 58, now, 0.55, 0.44, 0.004, 0, 0.3); // drop ends phone-audible
@@ -525,6 +725,7 @@ globalThis.BR = globalThis.BR || {};
           }
 
           case 'wah': case 'nearmiss': case 'combo': {
+            sampleHit('tilli', 0.35, now);
             var c = clamp(combo || amount || 2, 1, 10);
             var f = 520 + c * 45;
             tone(sfxBus, 'triangle', f, f * 1.6, now, 0.22, 0.18, 0.005, 0.1, 0.25);
@@ -539,6 +740,7 @@ globalThis.BR = globalThis.BR || {};
             bankFillAt = now; // immediate fill is THE fill; suppress a near scheduled one
             var big = name === 'venue' || amount >= 15;
             crowdHo(now, big ? 0.30 : 0.22, sfxBus);
+            if (name !== 'street') sampleHit('dha', 0.5, now + 0.5); // fill landing
             dholFill(now, 0.5, big ? 1.0 : 0.85, sfxBus);
             var coins = clamp(4 + Math.floor((+o.coins || amount) / 8), 4, 6);
             for (var k = 0; k < coins; k++) {
@@ -623,8 +825,14 @@ globalThis.BR = globalThis.BR || {};
       var entry = BR.keherwaStep(beatIdx);
       var velScale = 0.82 + intensity * 0.3; // groove leans in as line grows
       var isFill = cycle % 4 === 3 && beatIdx >= 6 && at - bankFillAt > 1.2;
+      // Real recording carries the core groove from its start time;
+      // steps before that (quantised start) keep the synth strokes.
+      var sampleOn = sampleActive && at >= anchorCtxT - 0.02;
+      var layerScale = sampleOn ? 0.71 : 1; // layers ~-3dB under sample
 
-      if (isFill) {
+      if (sampleOn) {
+        // bass/treble/ghost/fill core: the recording IS the dhol.
+      } else if (isFill) {
         if (beatIdx === 6 && onBeat) {
           // is skipped instead of double-striking.
           dholFill(at, (60 / bpm) * 2, 0.9 * velScale, musicGate);
@@ -651,28 +859,28 @@ globalThis.BR = globalThis.BR || {};
 
       if (line >= 1 && !onBeat && beatIdx % 2 === 0) {
         manjira(musicGate, at + BR.humanize(9) / 1000,
-                beatIdx % 4 === 0 ? 2093 : 2637, 0.04, beatIdx % 4 === 0 ? -0.35 : 0.35, true);
+                beatIdx % 4 === 0 ? 2093 : 2637, 0.04 * layerScale, beatIdx % 4 === 0 ? -0.35 : 0.35, true);
       }
       if (line >= 6 && onBeat && (beatIdx === 2 || beatIdx === 6)) {
-        clap(at, 0.07);
+        clap(at, 0.07 * layerScale);
       }
       if (line >= 12) {
-        if (onBeat && (beatIdx === 0 || beatIdx === 4)) crowdHo(at, 0.07, musicGate);
+        if (onBeat && (beatIdx === 0 || beatIdx === 4)) crowdHo(at, 0.07 * layerScale, musicGate);
         // Ghost chatter only until the riff layer takes over (line 20+):
         // above that it is inaudible density and pure node cost.
-        if (line < 20 && !onBeat && beatIdx % 2 === 1) {
+        if (!sampleOn && line < 20 && !onBeat && beatIdx % 2 === 1) {
           dholTreble(at + BR.humanize(10) / 1000, 0.22 * velScale, { muted: true, lean: true });
         }
       }
       if (line >= 20) {
-        if (onBeat && (beatIdx === 0 || beatIdx === 4)) clap(at, 0.05);
+        if (onBeat && (beatIdx === 0 || beatIdx === 4)) clap(at, 0.05 * layerScale);
         var riffIdx = s % 16;
         if (RIFF[riffIdx] >= 0) {
           tone(musicGate, 'triangle', note(659, RIFF[riffIdx]),
                note(659, RIFF[riffIdx]) * 0.99,
-               at + BR.humanize(7) / 1000, 0.16, 0.08, 0.004, -0.2, 0.25, true);
+               at + BR.humanize(7) / 1000, 0.16, 0.08 * layerScale, 0.004, -0.2, 0.25, true);
         }
-        if (onBeat && beatIdx % 2 === 0) manjira(musicGate, at, 3136, 0.03, 0.4, true);
+        if (onBeat && beatIdx % 2 === 0) manjira(musicGate, at, 3136, 0.03 * layerScale, 0.4, true);
       }
     }
 
@@ -697,6 +905,7 @@ globalThis.BR = globalThis.BR || {};
         if (hiddenFlag || docHidden || (!playing && !menu) || (menu && api.muted)) {
           // Paused/revive/muted-menu/hidden: gate closed so lookahead
           // notes don't leak; step + cycle position are preserved.
+          stopLoop(now); // phase recorded; resume restarts there
           if (gateOpen) { setMusicGate(false, now); gateOpen = false; gateLevel = 0; }
           return;
         }
@@ -704,6 +913,11 @@ globalThis.BR = globalThis.BR || {};
         if (!gateOpen || gateLevel !== level) {
           setMusicGate(true, now, level); gateOpen = true; gateLevel = level;
         }
+        // Before the rebase below: if the scheduler clock is stale,
+        // the sample restarts at its recorded offset and rebases the
+        // layer grid onto its next dha; if the grid is live, the
+        // sample quantises onto it instead. No-op until decoded.
+        startLoopAligned(now);
         if (nextStepTime === 0 || nextStepTime < now - 0.25) {
           // Rebase the clock after a pause/revive/menu gap, but resume
           // the keherwa cycle at the preserved step, never step 0.
@@ -712,8 +926,10 @@ globalThis.BR = globalThis.BR || {};
           fillEndT = -1;
         }
         var line = playing ? lineLength(state) : 1; // menu: dhol + manjira only
-        var target = playing ? BR.dholTempo(playerSpeed(state), line) : 112;
-        bpm += (target - bpm) * 0.04; // tempo eases, never lurches
+        var target = playing ? BR.dholTempo(playerSpeed(state), line) : 148;
+        var desired = bpm + (target - bpm) * 0.04; // tempo eases, never lurches
+        if (sampleActive) maybeUpdateRate(now, desired); // bpm=162*rate
+        else bpm = desired;
         var intensity = playing
           ? clamp(line / 28 + comboLevel(state) / 40, 0, 1) : -0.3;
         var guard = 0;
@@ -737,16 +953,32 @@ globalThis.BR = globalThis.BR || {};
     function heardNow() { return ctx.currentTime - BR.outputLatencyOf(ctx); }
     function beatPhase() {
       try {
-        if (!ctx || !beats.length) return 0.5;
-        return BR.phaseAtTime(beats, heardNow());
+        if (!ctx) return 0.5;
+        var heard = heardNow();
+        if (sampleActive && heard >= anchorCtxT) {
+          return BR.loopPhaseAt(loopPosAt(heard)); // 0 = recorded dha
+        }
+        if (!beats.length) return 0.5;
+        return BR.phaseAtTime(beats, heard);
       } catch (e) { return 0.5; }
     }
 
     // Decaying accent pulse (1 on a full-accent beat -> 0) for hero
     function beatPulse() {
       try {
-        if (!ctx || !beats.length) return 0;
-        var now = heardNow(), last = null;
+        if (!ctx) return 0;
+        var now = heardNow();
+        if (sampleActive && now >= anchorCtxT) {
+          var D = BR.DHOL_LOOP, pos = loopPosAt(now);
+          var ph = BR.loopPhaseAt(pos), mi = BR.loopMatraAt(pos);
+          if (ph > 0.98) { ph -= 1; mi = (mi + 1) % D.beats; } // on the dha
+          var ageS = ph * (D.loopDur / D.beats) / sampleRate;
+          if (ageS > 0.5) return 0;
+          var accent = D.accents[mi] || 0.7;
+          return clamp(accent * Math.exp(-ageS / 0.09), 0, 1);
+        }
+        if (!beats.length) return 0;
+        var last = null;
         for (var i = 0; i < beats.length; i++) {
           if (beats[i].t <= now) last = beats[i]; else break;
         }

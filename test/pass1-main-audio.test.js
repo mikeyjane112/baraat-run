@@ -124,5 +124,6 @@ test('pass1 audio wiring: harmonic, short dark verb, sfx space, ceiling, fill gu
   assert.ok(/verb == null \? 0\.18/.test(audio), 'sfx default reverb send (same street space)');
   assert.ok(/0 : 0\.72/.test(audio), 'master headroom below old 0.85');
   assert.ok(/fillEndT/.test(audio), 'fill vs next-Dha collision guard');
-  assert.ok(/!ctx \|\| !beats\.length\) return 0\.5/.test(audio), 'unknown phase = 0.5');
+  assert.ok(/if \(!ctx\) return 0\.5/.test(audio) && /!beats\.length\) return 0\.5/.test(audio),
+    'unknown phase = 0.5 (no ctx / no grid; sample phase when loop plays)');
 });

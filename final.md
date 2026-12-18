@@ -181,7 +181,7 @@ Baraat Run: Dhol Dhamaka
 Lead the wedding baraat, grow your conga line, dodge the cow. Play offline!
 ```
 
-### 3.3 Full description — 2,425 / 4,000 characters
+### 3.3 Full description — 2,406 / 4,000 characters
 
 ```
 The dhol is playing, the street is yours, and the wedding venue is waiting.
@@ -225,8 +225,8 @@ Bhai, The Groom, Dhol Queen, Bhangra Star), dhol skins, outfit packs, street
 themes and upgrades.
 
 WHY YOU'LL LOVE IT
-• Real synthesized dhol: a keherwa beat that grows with your line —
-  manjira, claps and crowd included. No audio files, all code.
+• Real Indian dhol recording: a keherwa groove that grows with your
+  line — manjira, claps and crowd included.
 • 60-second runs that turn into "one more street" for an hour.
 • Three difficulties: Chill, Baraat and DHAMAKA.
 • Fully offline. No ads. No accounts. No data collection. Your progress
@@ -694,7 +694,7 @@ waits.
       play, airplane-mode play (fully offline proof).
 - [ ] §2: app created — Game, Free (one-way door understood),
       `en-IN`, declarations ticked.
-- [ ] §3: title/short/full pasted verbatim (24/75/2,425 chars),
+- [ ] §3: title/short/full pasted verbatim (24/75/2,406 chars),
       category Casual, tags accurate, public email + website set,
       phone left blank.
 - [ ] §3.5: icon 512×512 + feature graphic 1024×500 uploaded from
@@ -708,6 +708,8 @@ waits.
       reference, unless renamed everywhere first); target audience
       13+ / not designed for children; news/COVID/government/
       financial/health declarations = No/none.
+- [ ] Audio credit present: How to Play footer shows the CC BY 3.0
+      dhol credit (§8.3); do not remove it in any build.
 - [ ] §5: Data safety = collect/share **No**, no types ticked,
       listing preview shows "No data collected / No data shared".
 - [ ] Consistency sweep: listing copy ↔ game ↔ rating answers ↔ data
@@ -739,6 +741,14 @@ waits.
 
 ---
 
+### 8.3 Audio credit (CC BY 3.0 — must ship with the game)
+
+The in-game dhol groove is a real recording, not synth-only. Keep the
+in-game credit (How to Play footer) in every build; full details in
+`AUDIO-CREDITS.md` at the repo root.
+
+> Audio credit: Baraat Run includes an excerpt of "DHOL BEAT.wav" by Johnny Kalsi of The Dhol Foundation (https://freesound.org/people/Johnnydhol/sounds/160426/), licensed under Creative Commons Attribution 3.0 Unported (CC BY 3.0), https://creativecommons.org/licenses/by/3.0/. The excerpt was trimmed, looped, level-adjusted, and re-encoded for the game. Johnny Kalsi and The Dhol Foundation do not endorse Baraat Run.
+
 ## Appendix — verified rules, spec summary, sources
 
 All rules below were verified against official Google Play Console
@@ -755,7 +765,7 @@ often — re-check the linked pages if submission slips by months.
 | Large-screen (tablet/Chromebook) screenshots | Optional here; if provided, min 4, 1080–7680 px, 16:9 or 9:16, no extra overlay text |
 | TV banner | 1280×720, only for Android TV apps — not applicable |
 | Preview video | Optional YouTube URL, public/unlisted, ads off, not age-restricted, embeddable |
-| Title / short / full description | ≤30 / ≤80 / ≤4,000 characters (this pack: 24 / 75 / 2,425) |
+| Title / short / full description | ≤30 / ≤80 / ≤4,000 characters (this pack: 24 / 75 / 2,406) |
 | Developer account | US$25 one-time; personal vs organisation; identity verification (photo ID, ~3 working days); payments profile linked; fee non-refundable on invalid identity info |
 | Closed testing | Personal accounts created after 13 Nov 2023: ≥12 testers opted in continuously ≥14 days, then apply for production; application review usually ≤7 days. **Still current as of 2026-12-18** (reduced from 20 testers in Dec 2024) |
 | Target API | New apps/updates must target **Android 16 (API 36)+** from 31 Aug 2026 (extension to 1 Nov 2026, now passed) |

@@ -3,7 +3,7 @@
 // otherwise returning players keep playing the cached build.
 'use strict';
 
-var CACHE_VERSION = 'baraat-run-v3';
+var CACHE_VERSION = 'baraat-run-v4';
 var PRECACHE_URLS = [
   './',
   './index.html',

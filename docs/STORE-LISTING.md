@@ -5,9 +5,9 @@ PWA) first, Google Play via Capacitor when ready. Nothing here has been
 published — this file is the copy + checklist to use when Pratik says go.
 
 Game facts this copy is allowed to claim (all true today): single-file
-offline HTML5 game (~241KB), no ads, no accounts, no data collection,
+offline HTML5 game (~362KB), no ads, no accounts, no data collection,
 progress in `localStorage` only, coins-only shop (no real money, ever),
-synthesized dhol audio (no audio files), portrait, one-thumb play.
+real recorded dhol groove embedded in the file (CC BY 3.0, credited in-game), portrait, one-thumb play.
 
 ---
 
@@ -71,8 +71,8 @@ Bhai, The Groom, Dhol Queen, Bhangra Star), dhol skins, outfit packs, street
 themes and upgrades.
 
 WHY YOU'LL LOVE IT
-• Real synthesized dhol: a keherwa beat that grows with your line —
-  manjira, claps and crowd included. No audio files, all code.
+• Real Indian dhol recording: a keherwa groove that grows with your
+  line — manjira, claps and crowd included.
 • 60-second runs that turn into "one more street" for an hour.
 • Three difficulties: Chill, Baraat and DHAMAKA.
 • Fully offline. No ads. No accounts. No data collection. Your progress
@@ -317,7 +317,7 @@ by deploy time, bumping the `@vN` suffixes is safe and recommended.
 - `manifest.webmanifest`: standalone, portrait, indigo theme/background,
   relative `start_url`/`scope` (`.`), so it works from the
   `/baraat-run/` subpath and any future custom domain unchanged.
-- `sw.js`: cache-first service worker (`baraat-run-v3`), precaches the
+- `sw.js`: cache-first service worker (`baraat-run-v4`), precaches the
   shell (`./`, `index.html`, manifest, icon), cleans old caches on
   activate, falls back to the cached shell offline. **Bump the cache
   version string on every release**, or returning players keep the old

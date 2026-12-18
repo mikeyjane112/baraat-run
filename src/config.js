@@ -124,7 +124,7 @@ globalThis.BR = globalThis.BR || {};
     BLAST_R: 205, // shockwave radius around the head
     BLAST_MAX_JOINS: 6, // was 12: blast gathered a whole leg at once // cap dancers pulled in by one blast
     BLAST_ONBEAT_CD_MULT: 0.6, // on-beat tap: cooldown cut by 40%
-    ONBEAT_WINDOW: 0.15, // beatPhase <0.15 or >0.85 counts on-beat
+    ONBEAT_WINDOW: 0.18, // beatPhase <0.18 or >0.82 counts on-beat (~+-65ms at 162bpm matra)
     ONBEAT_COINS: 1, // base bonus, +1 per streak step (capped): was 5/+2,
     ONBEAT_STREAK_COIN_CAP: 0, // flat +1: perfect on-beat spam paid ~900/run
     NEAR_COIN_CAP: 4, // near-miss coin award = min(combo, this)

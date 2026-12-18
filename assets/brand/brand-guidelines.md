@@ -6,7 +6,7 @@
 
 This is the practical rulebook for anyone (human or agent) making a logo, banner, store graphic, Reel cover, share card or press image for Baraat Run. If a choice isn't covered here, pick the option that (1) matches the in-game art in `src/render.js`, (2) reads at 256px wide, and (3) tells the truth about the game.
 
-> **Truth claims you may always use** (all true today): one-thumb endless runner · wedding baraat + dhol hero + conga line · fully offline · no ads · no in-app purchases (coins-only shop, earned in-game) · no accounts · no data collection · daily street · 5 cities (Mumbai, Delhi, Jaipur, Kolkata, Bengaluru) · festival seasons (Diwali / Holi / monsoon) · synthesized dhol, no audio files.
+> **Truth claims you may always use** (all true today): one-thumb endless runner · wedding baraat + dhol hero + conga line · fully offline · no ads · no in-app purchases (coins-only shop, earned in-game) · no accounts · no data collection · daily street · 5 cities (Mumbai, Delhi, Jaipur, Kolkata, Bengaluru) · festival seasons (Diwali / Holi / monsoon) · real recorded Indian dhol groove (CC BY 3.0, credited in-game).
 > **Never claim:** multiplayer, online play, real-money prizes, "#1", "best game", download counts, ratings, awards, or features that aren't in the build.
 
 ---
