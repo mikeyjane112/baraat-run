@@ -34,7 +34,6 @@
     '#7B5EA7', '#2E9E5B', '#FF7A45', '#3A86FF'];
   function cfg() { return BR.CONFIG || {}; }
   function speed0() { return cfg().SPEED0 || 250; }
-  function speedMax() { return cfg().SPEED_MAX || 380; }
   function palette() {
     var p = cfg().PALETTE;
     return (p && p.length) ? p : FALLBACK_PALETTE;
@@ -56,8 +55,14 @@
 
   // Wrap any rng shape ({next,range,int,pick,chance}) defensively.
   function wrapRng(rng) {
+    // Deterministic fallback (never Math.random): daily runs must be
+    // reproducible from seed alone, even if a caller forgets the rng.
+    var fb = 123456789;
     var next = (rng && rng.next) ? function () { return rng.next(); }
-                                 : Math.random;
+      : function () {
+          fb = (fb * 1664525 + 1013904223) >>> 0;
+          return fb / 4294967296;
+        };
     return {
       next: next,
       range: (rng && rng.range) ? function (a, b) { return rng.range(a, b); }
@@ -90,6 +95,7 @@
   // {d (effective 0..1), street, profile, ease, unlock (street>=2 tests)}.
   function normCtx(difficulty, y0) {
     var base = 0.3, street = null, profile = 'baraat', ease = false;
+    var emphasis = null; // v3 city obstacle kind to weight up
     if (typeof difficulty === 'number') {
       base = difficulty;
     } else if (difficulty && typeof difficulty === 'object') {
@@ -98,6 +104,13 @@
       street = difficulty.street;
       profile = difficulty.profile || difficulty.name || profile;
       ease = !!difficulty.ease;
+      emphasis = difficulty.emphasis || difficulty.cityEmphasis || null;
+      if (!emphasis && difficulty.city && BR.CITIES) {
+        for (var ci = 0; ci < BR.CITIES.length; ci++) {
+          if (BR.CITIES[ci].id === difficulty.city)
+            emphasis = BR.CITIES[ci].emphasis;
+        }
+      }
       // A ctx object carries a BASE difficulty: scale by profile/street.
       base = base * profileDensity(profile) +
         Math.max(0, (street || 1) - 1) * 0.04;
@@ -109,6 +122,7 @@
       street: Math.max(1, street | 0),
       profile: profile,
       ease: ease,
+      emphasis: emphasis,
       unlock: street >= 2 && !ease // moving hazards + choice gates
     };
   }
@@ -122,7 +136,9 @@
       difficulty: BR.spawnDifficulty(y0),
       street: street,
       profile: state.difficulty || 'baraat',
-      ease: (state.easeT || 0) > 0
+      ease: (state.easeT || 0) > 0,
+      emphasis: state.cityEmphasis || null, // v3 city flavour
+      city: state.city || null
     };
   }
 
@@ -192,7 +208,7 @@
   function dancer(x, y, rng, colorIdx, kind) {
     var pal = palette();
     var c = (colorIdx != null) ? pal[colorIdx % pal.length]
-                               : pal[Math.floor((rng ? rng.next() : Math.random()) * pal.length)];
+                               : pal[0]; // scripted: colour by index only
     var k = kind || rollDancerKind(rng, curD);
     var e = ent('dancer', k, clamp(x, X_MIN, X_MAX), y, rng, c);
     e.scale = dancerScale(k); e.value = dancerValue(k);
@@ -320,22 +336,22 @@
     if (state.tutorial && (state.tutorial.done || state.tutorial.active === false))
       return null;
     var y = state.player.y, vy = tutorialVenueY();
-    if (y < 700) return 'Drag to steer! 👉';
-    if (y < 1450) return 'Shabash! 🎉';
+    if (y < 700) return 'Drag to steer!';
+    if (y < 1450) return 'Shabash!';
     if (y < 3350) return 'Dancers join your baraat!';
     if (y < 4700) return 'Puddles scatter dancers — keep going!';
-    if (y < vy - 950) return 'Keep the baraat growing! 🥁';
+    if (y < vy - 950) return 'Keep the baraat growing!';
     if (y < vy) return 'Deliver everyone to the venue!';
-    if (y < vy + 800) return 'Shabash! Banked! 🎉';
+    if (y < vy + 800) return 'Shabash! Banked!';
     if (y < vy + 1250) return 'New street — fresh baraat!';
-    if (y < vy + 2200) return 'TAP to blast! 🥁 Gather the cluster!';
+    if (y < vy + 2200) return 'TAP to blast! Gather the cluster!';
     if (y < vy + 2650) return 'Blast pulls dancers in — nice!';
     if (y < vy + 3450) return 'Barricades shed dancers — find the gap!';
-    if (y < vy + 4150) return 'DJ zone! Dancers join faster! 🔊';
-    if (y < vy + 4850) return 'Choice gate ahead — pick a side! 👈👉';
+    if (y < vy + 4150) return 'DJ zone! Dancers join faster!';
+    if (y < vy + 4850) return 'Choice gate ahead — pick a side!';
     if (y < vy + 5450) return 'Dancers or coins — your call!';
-    if (y < vy + 6150) return 'Shield protects your baraat! 🛡️';
-    if (y < vy + 6800) return "You're ready — keep dancing! 💃";
+    if (y < vy + 6150) return 'Shield protects your baraat!';
+    if (y < vy + 6800) return "You're ready — keep dancing!";
     return null; // past the tutorial zone
   };
 
@@ -647,9 +663,28 @@
       ['crossfire',   u && d > 0.65 ? (d - 0.65) * 50 : 0]
     ];
   }
+  // V3 city emphasis: patterns featuring the city's obstacle kind
+  // get ~2.2x weight. Weights ONLY: gated patterns (weight 0 at this
+  // difficulty/street) stay gated, pattern geometry and the fairness
+  // validator/fuzz are untouched, rest beats are never boosted away.
+  var EMPHASIS_PATTERNS = {
+    puddle: ['puddles', 'arc', 'line', 'pickupTrail', 'gauntlet', 'riskTrail'],
+    barricade: ['barricade', 'slalom', 'funnel', 'gauntlet', 'cowBarricade'],
+    cow: ['cow', 'cowBarricade'],
+    scooter: ['scooter', 'crossfire'],
+    barrel: ['barrel'],
+    shifter: ['shifter']
+  };
   function pickPattern(rng, chunkIndex, ctx) {
     if (chunkIndex > 0 && chunkIndex % 9 === 8) return 'rest'; // breather
     var table = patternWeights(ctx), total = 0, i;
+    var boost = ctx.emphasis ? EMPHASIS_PATTERNS[ctx.emphasis] : null;
+    if (boost) {
+      for (i = 0; i < table.length; i++) {
+        if (table[i][1] > 0 && boost.indexOf(table[i][0]) >= 0)
+          table[i][1] *= 2.2;
+      }
+    }
     for (i = 0; i < table.length; i++) total += Math.max(0, table[i][1]);
     var roll = rng.next() * total;
     for (i = 0; i < table.length; i++) {

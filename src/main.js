@@ -73,10 +73,27 @@ globalThis.BR.lastResultsFor = function (prevBest, stats, res) {
       return (m && (m.text || m.name || m.id)) || '';
     }).filter(Boolean),
     coinsEarned: (res && res.coinsEarned) || 0,
+    coinsExtra: (res && res.coinsExtra) || 0, // daily bonus + trophy rewards
     prevBestDistance: prev.distance || 0,
     prevBest: { distance: prev.distance || 0, banked: prev.banked || 0,
       line: prev.line || 0 }
   };
+};
+/* Toast queue: only the first 3 age (render draws 3); the rest wait
+   their turn instead of expiring unseen behind a trophy burst. */
+globalThis.BR.ageToasts = function (toasts, dt) {
+  for (var i = toasts.length - 1; i >= 0; i--) {
+    if (i < 3) toasts[i].t += dt;
+    if (toasts[i].t > 4.2) toasts.splice(i, 1);
+  }
+  return toasts;
+};
+/* A daily counts toward streak/best/plays on game over always, but a
+   voluntary exit/restart in the first 100m with nothing banked is a
+   false start, not a played daily (no 10m streak farm). */
+globalThis.BR.dailyCounts = function (stats, voluntary) {
+  return !!stats && (!voluntary || (stats.distance || 0) >= 100 ||
+    (stats.banked || 0) > 0);
 };
 (function () {
   if (typeof document === 'undefined') return;
@@ -102,6 +119,18 @@ globalThis.BR.lastResultsFor = function (prevBest, stats, res) {
   var resumeGraceT = 0;      // 0.5s slow-mo after resume (see resumeGame)
   var pendingBlast = false;  // blast edge queued for the next stepGame
   var pendingBlastPhase = 0.5; // phase judged for that blast (press time)
+  var toasts = []; // achievement/daily toasts, survive state swaps
+  function toast(title, desc) { toasts.push({ title: title, desc: desc || '', t: 0 });
+    if (toasts.length > 8) toasts.shift(); }
+  function lastRunOf(stats) {
+    return { distance: stats.distance || 0, banked: stats.banked || 0,
+      coins: stats.coins || 0, maxLine: stats.maxLine || 0,
+      venues: stats.venues || 0, daily: !!stats.daily,
+      dateKey: stats.dateKey || null, city: stats.city || save.city,
+      tier: stats.tier || null, character: stats.character || null };
+  }
+  function festivalNow() { try { return BR.festivalFor(BR.istDateKey(), save.festival) || null; }
+    catch (e) { return null; } }
 
   function beatPhase() {
     if (audio && typeof audio.beatPhase === 'function') {
@@ -117,16 +146,19 @@ globalThis.BR.lastResultsFor = function (prevBest, stats, res) {
     return Math.max(0, 1 - Math.min(ph, 1 - ph) / 0.25); // decay from the beat
   }
 
-  function newState() {
-    var s = BR.createGame({
-      seed: (Date.now() % 2147483647) >>> 0,
-      tutorial: !save.tutorialDone,
-      difficulty: save.difficulty
-    });
-    BR.startRun(s, save, { tutorial: !save.tutorialDone, difficulty: save.difficulty });
+  function newState(params) {
+    params = params || {};
+    var tut = params.tutorial != null ? params.tutorial : !save.tutorialDone;
+    var opts = { seed: params.seed != null ? params.seed
+        : (Date.now() % 2147483647) >>> 0,
+      tutorial: tut, difficulty: save.difficulty,
+      daily: params.daily || null, city: save.city || 'mumbai',
+      festival: festivalNow() };
+    var s = BR.createGame(opts);
+    BR.startRun(s, save, opts);
     s.difficulty = save.difficulty;
     s.showShop = false; s.shopTab = 'character'; s.shopMsg = null;
-    s.shopFlash = null; s.shopShake = null;
+    s.shopFlash = null; s.shopShake = null; s.screen = null; s.toasts = toasts;
     if (BR.spawnAhead) BR.spawnAhead(s);
     return s;
   }
@@ -135,16 +167,17 @@ globalThis.BR.lastResultsFor = function (prevBest, stats, res) {
   if (save.lastRun) state.lastRun = save.lastRun;
 
   /* ---------- run lifecycle: start / restart / pause / resume / exit ---- */
-  function startPlaying() {
+  function startPlaying(daily) {
     audio.ensure();
     // Restart mid-run credits earned rewards once, same as exit (Play
     // from menu / Run Again from results: nothing uncredited to lose).
     if ((state.mode === 'playing' || state.mode === 'paused' || state.mode === 'revive') &&
         BR.shouldCreditRun(state.mode, overHandled, BR.runStats(state))) {
-      creditRun(BR.runStats(state));
+      creditRun(BR.runStats(state), true);
     }
     // guarantees the menu-selected difficulty and no stuck state, no reload.
-    state = newState();
+    state = daily ? newState({ seed: BR.dailySeed(daily), tutorial: false, daily: daily })
+      : newState();
     state.mode = 'playing';
     overHandled = false;
     resumeGraceT = 0;
@@ -190,11 +223,10 @@ globalThis.BR.lastResultsFor = function (prevBest, stats, res) {
       try { stats = BR.runStats(state); } catch (e) { stats = null; }
     }
     if (BR.shouldCreditRun(mode, overHandled, stats)) {
-      creditRun(stats);
+      creditRun(stats, true);
     } else {
       if (stats) {
-        save.lastRun = { distance: stats.distance || 0, banked: stats.banked || 0,
-          coins: stats.coins || 0, maxLine: stats.maxLine || 0, venues: stats.venues || 0 };
+        save.lastRun = lastRunOf(stats);
         if (stats.tutorialDone === true) save.tutorialDone = true; // bank + blast-teach window (logic runStats)
       }
       BR.persistSave(storage, save);
@@ -204,7 +236,7 @@ globalThis.BR.lastResultsFor = function (prevBest, stats, res) {
     state = newState();
     state.mode = 'ready';
     state.showHowTo = false;
-    state.showShop = false;
+    state.showShop = false; state.screen = null;
     state.coach = null;
     if (save.lastRun) state.lastRun = save.lastRun;
     resumeGraceT = 0;
@@ -274,7 +306,9 @@ var item=(typeof BR.shopItem==='function')?BR.shopItem(id):null; var res=(typeof
 ?BR.buyItem(save,id):{ok:false,reason:'unavailable'}; var name=item?item.name:id; if(res.ok){
 if(item&&item.cat!=='upgrade'&&typeof BR.equipItem==='function'){
 BR.equipItem(save,id);// auto-equip fresh cosmetics/characters
-} BR.persistSave(storage,save); syncLook(); state.shopFlash={id:id,t0:shopNow()};
+} if(BR.checkAchievements){(BR.checkAchievements(save)||[]).forEach(function(a){
+toast('Trophy: '+a.name,a.desc+'  +'+a.reward+' coins');});}
+BR.persistSave(storage,save); syncLook(); state.shopFlash={id:id,t0:shopNow()};
 var c=cardCentre((item&&item.cat==='upgrade'?'buy_':'equip_')+id); burst(c.x,c.y,'coin');burst(c.x,c.y-30,'confetti');
 audio.play('coin');audio.play('gate'); if(item&&item.cat==='upgrade'){ shopSay(name+' upgraded to level '+res.level+'!','ok');
 floater(c.x,c.y-56,'LEVEL '+res.level+'!','#FFB627',30); }else{ shopSay(name+' unlocked and equipped!','ok');
@@ -288,12 +322,59 @@ function equipShopItem(id){ var item=(typeof BR.shopItem==='function')?BR.shopIt
 var ok=(typeof BR.equipItem==='function')&&BR.equipItem(save,id); if(ok){ BR.persistSave(storage,save); syncLook();
 state.shopFlash={id:id,t0:shopNow()}; var c=cardCentre('equip_'+id); burst(c.x,c.y-20,'petal'); audio.play('click');
 shopSay((item?item.name:id)+' equipped!','ok'); }else{ state.shopShake={id:id,t0:shopNow()}; audio.play('hit');
-shopSay('Buy it first, then equip it.','err'); } }function pressButton(id){ audio.ensure();
+shopSay('Buy it first, then equip it.','err'); } }function shareData(){ var stats=state.lastRun||save.lastRun||{};
+return BR.shareCardData(stats,save,{dateKey:stats.dateKey||BR.istDateKey(),
+daily:!!stats.daily,city:stats.city||save.city,character:stats.character}); }
+function shareSaveImage(){ var data=shareData();
+var cv=document.createElement('canvas'); cv.width=1080; cv.height=1350;
+BR.drawShareCard(cv.getContext('2d'),1080,1350,data);
+var name='baraat-run-'+data.dateKey+'.png';
+function download(blob){ var a=document.createElement('a');
+a.href=URL.createObjectURL(blob); a.download=name; document.body.appendChild(a);
+a.click(); setTimeout(function(){URL.revokeObjectURL(a.href);a.remove();},400);
+floater(W/2,760,'Card saved!','#7FE3D0',30); }
+if(cv.toBlob){ cv.toBlob(function(blob){
+if(!blob){ floater(W/2,760,'Could not make the card','#FF8FA3',28); return; }
+try{ var file=new File([blob],name,{type:'image/png'});
+if(navigator.canShare&&navigator.canShare({files:[file]})&&navigator.share){
+navigator.share({files:[file],text:BR.shareText(data)}).catch(function(err){
+// Cancelling the share sheet must not trigger a surprise download.
+if(!err||err.name!=='AbortError')download(blob);});
+return; } }catch(e){} download(blob); },'image/png'); }
+else floater(W/2,760,'Image save not supported here','#FF8FA3',28);
+audio.play('gate'); }
+function shareCopyText(){ var txt=BR.shareText(shareData());
+function done(){ floater(W/2,760,'Copied - paste it anywhere!','#7FE3D0',28); }
+function failed(){ floater(W/2,760,'Copy failed - try SAVE IMAGE','#FF8FA3',28); }
+if(navigator.share&&!navigator.clipboard){ navigator.share({text:txt}).then(done).catch(function(){}); }
+else if(navigator.clipboard&&navigator.clipboard.writeText){
+navigator.clipboard.writeText(txt).then(done).catch(failed); }
+else failed(); audio.play('click'); }
+function pressButton(id){ audio.ensure();
 view.pressedId=id;view.pressedAt=shopNow();// render press feedback
 if(id.indexOf('buy_')===0){if(state.showShop)buyShopItem(id.slice(4));return;}
-if(id.indexOf('equip_')===0){if(state.showShop)equipShopItem(id.slice(6));return;} if(id.indexOf('shopTab_')===0){
+if(id.indexOf('equip_')===0){if(state.showShop)equipShopItem(id.slice(6));return;} if(id.indexOf('city_')===0){ var cid=id.slice(5);
+if(BR.equipCity&&BR.equipCity(save,cid)){ BR.persistSave(storage,save);
+state.city=cid; audio.play('gate'); floater(W/2,760,'Welcome to '+
+((BR.cityById(cid)||{}).name||cid)+'!','#FFB627',32); }
+else{ audio.play('hit'); var cty=BR.cityById?BR.cityById(cid):null;
+floater(W/2,760,'Bank '+(cty?cty.unlockBanked:0)+' dancers total to unlock','#FFF3D6',26); }
+return; }
+if(id.indexOf('shopTab_')===0){
 if(state.showShop){state.shopTab=id.slice(8);state.shopMsg=null;audio.play('click');} return; } switch(id){
-case'shop':openShop();break; case'shopBack':closeShop();break; case'start':case'again':case'restart':startPlaying();break;
+case'shop':openShop();break; case'shopBack':closeShop();break;
+case'daily':case'city':case'stats':case'achievements':case'share':
+state.screen=id;audio.play('click');break;
+case'screenBack':state.screen=null;audio.play('click');break;
+case'dailyPlay':startPlaying(BR.istDateKey());break;
+case'shareSave':shareSaveImage();break;
+case'shareCopy':shareCopyText();break;
+case'festivalCycle':{ var order=['auto','diwali','holi','monsoon','off'];
+save.festival=order[(order.indexOf(save.festival||'auto')+1)%order.length];
+state.festival=festivalNow(); BR.persistSave(storage,save); audio.play('click');
+floater(W/2,760,'Festival: '+save.festival.toUpperCase(),'#FFB627',28); break; } case'start':startPlaying();break;
+case'again':case'restart':startPlaying(state.daily?
+(typeof state.daily==='string'?state.daily:BR.istDateKey()):null);break;
 case'pause':pauseGame();audio.play('click');break; case'resume':resumeGame();break; case'exit':case'menu':exitToMenu();break;
 case'blast':queueBlast();break; case'diffChill':setDifficulty('chill');break; case'diffBaraat':setDifficulty('baraat');break;
 case'diffDhamaka':setDifficulty('dhamaka');break; case'revive':BR.revive(state);break;// 'revive' event drained next frame = sound once, not twice
@@ -366,7 +447,7 @@ state.showHowTo=false;audio.play('click'); break; } }  function buttonAt(p) {
       ev.preventDefault(); // no page scroll
       if (ev.repeat) return;
       audio.ensure();
-      if (state.showShop) { /* shopping: Space never starts a run */ }
+      if (state.showShop || state.screen) { /* menu screen open */ }
       else if (state.mode === 'playing') queueBlast();
       else if (state.mode === 'ready' || state.mode === 'over') startPlaying();
       else if (state.mode === 'paused') resumeGame();
@@ -374,12 +455,13 @@ state.showHowTo=false;audio.play('click'); break; } }  function buttonAt(p) {
     } else if (k === 'Enter') {
       if (ev.repeat) return;
       audio.ensure();
-      if (state.showShop) { /* shopping */ }
+      if (state.showShop || state.screen) { /* menu screen open */ }
       else if (state.mode === 'ready' || state.mode === 'over') startPlaying();
       else if (state.mode === 'paused') resumeGame();
       else if (state.mode === 'revive') pressButton('revive');
     } else if (k === 'Escape' || k === 'p' || k === 'P') {
       if (state.showHowTo) state.showHowTo = false;
+      else if (state.screen) state.screen = null;
       else if (state.showShop) closeShop();
       else togglePause();
     } else if (k === 'm' || k === 'M') {
@@ -539,16 +621,36 @@ state.showHowTo=false;audio.play('click'); break; } }  function buttonAt(p) {
   /* Credit a finished/abandoned run exactly once (overHandled once-flag,
      reset only by startPlaying). Shared by game over, decline-revive
      and exit-to-menu so no path loses or double-pays rewards. */
-  function creditRun(stats) {
+  function creditRun(stats, voluntary) {
     if (overHandled) return false;
     overHandled = true;
     var prevBest = save.best ? { distance: save.best.distance || 0,
       banked: save.best.banked || 0, line: save.best.line || 0 } : null;
+    var dailyRes = null, extraCoins = 0;
+    if ((stats.daily || stats.dateKey) && BR.recordDailyResult &&
+        BR.dailyCounts(stats, voluntary)) {
+      try { dailyRes = BR.recordDailyResult(save, stats,
+        stats.dateKey || BR.istDateKey()); } catch (e) { dailyRes = null; }
+      if (dailyRes && dailyRes.bonus > 0) {
+        extraCoins += dailyRes.bonus;
+        save.coins = (save.coins || 0) + dailyRes.bonus;
+        if (save.stats) save.stats.totalCoinsEarned =
+          (save.stats.totalCoinsEarned || 0) + dailyRes.bonus;
+        toast('Daily mission done!', '+' + dailyRes.bonus + ' coins - streak ' +
+          dailyRes.streak + (dailyRes.freezeUsed ? ' (freeze saved it)' : ''));
+      } else if (dailyRes && dailyRes.streak > 1) {
+        toast('Daily streak ' + dailyRes.streak + '!',
+          dailyRes.isBest ? 'New daily best!' : 'Come back tomorrow');
+      }
+    }
     var res = BR.applyRunToSave(save, stats);
+    (res.achievements || []).forEach(function (a) {
+      extraCoins += a.reward || 0;
+      toast('Trophy: ' + a.name, a.desc + '  +' + a.reward + ' coins'); });
+    res.coinsExtra = extraCoins; // results COINS EARNED tells the truth
     state.lastResults = BR.lastResultsFor(prevBest, stats, res);
     state.lastRun = stats;
-    save.lastRun = { distance: stats.distance || 0, banked: stats.banked || 0,
-      coins: stats.coins || 0, maxLine: stats.maxLine || 0, venues: stats.venues || 0 };
+    save.lastRun = lastRunOf(stats);
     if (stats.tutorialDone === true) save.tutorialDone = true;
     BR.persistSave(storage, save);
     return true;
@@ -584,6 +686,7 @@ state.showHowTo=false;audio.play('click'); break; } }  function buttonAt(p) {
       input.blast = false; // edge consumed by exactly one step
       if (state.mode === 'over') handleOver();
     }
+    BR.ageToasts(toasts, dt);
     drainEvents();
     audio.update(state, state.mode === 'paused' ? 0 : dt);
     // World scroll (px/s on screen): particles/world floaters inherit it
@@ -637,5 +740,8 @@ state.showHowTo=false;audio.play('click'); break; } }  function buttonAt(p) {
     }
   }
   requestAnimationFrame(frame);
+  if (/^https?:$/.test(window.location.protocol) && 'serviceWorker' in navigator) {
+    try { navigator.serviceWorker.register('sw.js').catch(function () {}); } catch (e) {}
+  }
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = globalThis.BR;

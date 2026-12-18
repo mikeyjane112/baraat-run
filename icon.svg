@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Baraat Run">
+  <title>Baraat Run</title>
+  <!-- Full-bleed indigo background so maskable crops never show transparency.
+       The mark itself sits inside the central safe zone (roughly 70-442px),
+       so circle / squircle / rounded-square masks keep it whole. -->
+  <rect width="512" height="512" fill="#1D3557"/>
+
+  <!-- Marigold garland swag across the top -->
+  <path d="M92 108 Q256 196 420 108" fill="none" stroke="#0E7C7B" stroke-width="10" stroke-linecap="round"/>
+  <g>
+    <circle cx="104" cy="116" r="21" fill="#FFB627"/>
+    <circle cx="104" cy="116" r="9" fill="#E63946"/>
+    <circle cx="152" cy="140" r="23" fill="#FFF3D6"/>
+    <circle cx="152" cy="140" r="10" fill="#FFB627"/>
+    <circle cx="204" cy="154" r="24" fill="#FFB627"/>
+    <circle cx="204" cy="154" r="10" fill="#E63946"/>
+    <circle cx="256" cy="158" r="25" fill="#E63946"/>
+    <circle cx="256" cy="158" r="11" fill="#FFB627"/>
+    <circle cx="308" cy="154" r="24" fill="#FFB627"/>
+    <circle cx="308" cy="154" r="10" fill="#E63946"/>
+    <circle cx="360" cy="140" r="23" fill="#FFF3D6"/>
+    <circle cx="360" cy="140" r="10" fill="#FFB627"/>
+    <circle cx="408" cy="116" r="21" fill="#FFB627"/>
+    <circle cx="408" cy="116" r="9" fill="#E63946"/>
+  </g>
+
+  <!-- Dhol sticks, crossed above the drum -->
+  <g stroke="#FFF3D6" stroke-width="17" stroke-linecap="round">
+    <line x1="168" y1="196" x2="252" y2="272"/>
+    <line x1="344" y1="196" x2="260" y2="272"/>
+  </g>
+  <circle cx="162" cy="190" r="19" fill="#FFB627"/>
+  <circle cx="350" cy="190" r="19" fill="#FFB627"/>
+
+  <!-- Dhol barrel: teal body, cream heads, marigold rope lacing -->
+  <g>
+    <rect x="128" y="252" width="256" height="128" rx="64" fill="#0E7C7B"/>
+    <ellipse cx="140" cy="316" rx="34" ry="62" fill="#FFF3D6"/>
+    <ellipse cx="372" cy="316" rx="34" ry="62" fill="#FFF3D6"/>
+    <ellipse cx="140" cy="316" rx="15" ry="34" fill="#FFB627"/>
+    <ellipse cx="372" cy="316" rx="15" ry="34" fill="#FFB627"/>
+    <path d="M176 262 L216 370 L256 262 L296 370 L336 262"
+          fill="none" stroke="#FFB627" stroke-width="13"
+          stroke-linejoin="round" stroke-linecap="round"/>
+    <path d="M176 370 L216 262 L256 370 L296 262 L336 370"
+          fill="none" stroke="#FFF3D6" stroke-width="7" opacity="0.55"
+          stroke-linejoin="round" stroke-linecap="round"/>
+  </g>
+
+  <!-- Conga line of dancer dots trailing under the dhol -->
+  <g>
+    <circle cx="140" cy="420" r="17" fill="#E63946"/>
+    <circle cx="192" cy="434" r="19" fill="#FFB627"/>
+    <circle cx="248" cy="420" r="21" fill="#FFF3D6"/>
+    <circle cx="304" cy="434" r="19" fill="#0E7C7B"/>
+    <circle cx="356" cy="420" r="17" fill="#FFB627"/>
+    <circle cx="400" cy="402" r="13" fill="#E63946"/>
+  </g>
+</svg>

@@ -136,7 +136,13 @@ globalThis.BR = globalThis.BR || {};
   function ensureShop(save) {
     save.shop = sanitizeShop(save.shop);
     save.coins = Math.floor(num(save.coins, 0));
+    save.stats = sanitizeStats(save.stats, save.best);
     return save.shop;
+  }
+
+  function spendCoins(save, price) {
+    save.coins -= price;
+    save.stats.totalCoinsSpent += price;
   }
 
   function priceForLevel(item, level) {
@@ -185,7 +191,7 @@ globalThis.BR = globalThis.BR || {};
       if (save.coins < upPrice) {
         return { ok: false, reason: 'insufficient-coins', price: upPrice, level: level };
       }
-      save.coins -= upPrice;
+      spendCoins(save, upPrice);
       shop.upgrades[item.upgradeKey] = level + 1;
       return { ok: true, reason: 'ok', price: upPrice, level: level + 1 };
     }
@@ -195,7 +201,7 @@ globalThis.BR = globalThis.BR || {};
     if (save.coins < item.price) {
       return { ok: false, reason: 'insufficient-coins', price: item.price, level: null };
     }
-    save.coins -= item.price;
+    spendCoins(save, item.price);
     shop.owned.push(item.id);
     return { ok: true, reason: 'ok', price: item.price, level: null };
   };
@@ -275,6 +281,203 @@ globalThis.BR = globalThis.BR || {};
     };
   };
 
+  // ---------- v3: stats / history / city / achievements / daily ----------
+  // All additive with defensive defaults: v1/v2 saves (no v3 fields)
+  // migrate by getting zeros/defaults, coins/best/shop untouched.
+  function defaultStats() {
+    return {
+      totalBanked: 0, totalCoinsEarned: 0, totalCoinsSpent: 0,
+      playtimeSec: 0, bestLine: 0, cowNearMisses: 0,
+      onBeats: 0, blasts: 0,
+      // best single-run marks achievements read (not in v3 contract
+      // list, additive): venues in one run, highest combo tier level.
+      bestVenues: 0, bestTier: 0
+    };
+  }
+  function defaultDaily() {
+    return { lastDate: null, streak: 0, freezeWeek: null,
+      best: null, missionDate: null, plays: 0 };
+  }
+  var DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
+  function dateKeyOrNull(v) {
+    return (typeof v === 'string' && DATE_KEY_RE.test(v)) ? v : null;
+  }
+  // IST (UTC+5:30) date key for stamps when caller/meta give none.
+  function todayKey() {
+    if (typeof BR.istDateKey === 'function') {
+      try { return BR.istDateKey(new Date()); } catch (err) { /* fall through */ }
+    }
+    var d = new Date(Date.now() + 19800000);
+    function pad(n) { return (n < 10 ? '0' : '') + n; }
+    return d.getUTCFullYear() + '-' + pad(d.getUTCMonth() + 1) +
+      '-' + pad(d.getUTCDate());
+  }
+  function clampInt(v, max) {
+    return Math.min(max, Math.floor(num(v, 0)));
+  }
+  function sanitizeStats(raw, best) {
+    var st = defaultStats();
+    if (raw && typeof raw === 'object') {
+      st.totalBanked = clampInt(raw.totalBanked, 1e9);
+      st.totalCoinsEarned = clampInt(raw.totalCoinsEarned, 1e9);
+      st.totalCoinsSpent = clampInt(raw.totalCoinsSpent, 1e9);
+      st.playtimeSec = Math.min(1e8, Math.round(num(raw.playtimeSec, 0) * 10) / 10);
+      st.bestLine = clampInt(raw.bestLine, 10000);
+      st.cowNearMisses = clampInt(raw.cowNearMisses, 1e9);
+      st.onBeats = clampInt(raw.onBeats, 1e9);
+      st.blasts = clampInt(raw.blasts, 1e9);
+      st.bestVenues = clampInt(raw.bestVenues, 10000);
+      st.bestTier = clampInt(raw.bestTier, 3);
+    }
+    // Migration credit: lifetime totals can never be below the best
+    // single run a v1/v2 save already recorded.
+    if (best && typeof best === 'object') {
+      st.totalBanked = Math.max(st.totalBanked, clampInt(best.banked, 1e9));
+      st.bestLine = Math.max(st.bestLine, clampInt(best.line, 10000));
+    }
+    return st;
+  }
+  var TIER_NAMES = ['Warm-up', 'Baraat', 'Full Baraat', 'DHAMAKA'];
+  function sanitizeHistory(raw) {
+    var out = [];
+    if (!Array.isArray(raw)) return out;
+    raw.forEach(function (h) {
+      if (!h || typeof h !== 'object') return;
+      out.push({
+        dateKey: dateKeyOrNull(h.dateKey),
+        distance: clampInt(h.distance, 1e9),
+        banked: clampInt(h.banked, 1e9),
+        coins: clampInt(h.coins, 1e9),
+        maxLine: clampInt(h.maxLine, 10000),
+        tier: TIER_NAMES.indexOf(h.tier) >= 0 ? h.tier : 'Warm-up',
+        city: BR.cityById(h.city) ? h.city : 'mumbai',
+        daily: h.daily === true
+      });
+    });
+    // Top 5 by banked, then distance, then coins.
+    out.sort(function (a, b) {
+      return b.banked - a.banked || b.distance - a.distance ||
+        b.coins - a.coins;
+    });
+    return out.slice(0, 5);
+  }
+  function sanitizeDaily(raw) {
+    var d = defaultDaily();
+    if (!raw || typeof raw !== 'object') return d;
+    d.lastDate = dateKeyOrNull(raw.lastDate);
+    d.streak = clampInt(raw.streak, 10000);
+    d.freezeWeek = (typeof raw.freezeWeek === 'string' &&
+      raw.freezeWeek.length <= 20) ? raw.freezeWeek : null;
+    d.missionDate = dateKeyOrNull(raw.missionDate);
+    d.plays = clampInt(raw.plays, 1e9);
+    if (raw.best && typeof raw.best === 'object') {
+      d.best = {
+        dateKey: dateKeyOrNull(raw.best.dateKey),
+        banked: clampInt(raw.best.banked, 1e9),
+        coins: clampInt(raw.best.coins, 1e9),
+        distance: clampInt(raw.best.distance, 1e9)
+      };
+    }
+    return d;
+  }
+  function sanitizeAchievements(raw) {
+    var out = { unlocked: {} };
+    var src = raw && typeof raw === 'object' ? raw.unlocked : null;
+    if (!src || typeof src !== 'object') return out;
+    (BR.ACHIEVEMENTS || []).forEach(function (a) {
+      if (src[a.id]) out.unlocked[a.id] = dateKeyOrNull(src[a.id]);
+    });
+    return out;
+  }
+
+  // City catalogue lookup: copy (signs/palette copied) or null.
+  BR.cityById = function (id) {
+    var cities = Array.isArray(BR.CITIES) ? BR.CITIES : [];
+    for (var i = 0; i < cities.length; i++) {
+      if (cities[i] && cities[i].id === id) {
+        var c = Object.assign({}, cities[i]);
+        c.signs = (cities[i].signs || []).slice();
+        if (cities[i].palette) c.palette = Object.assign({}, cities[i].palette);
+        return c;
+      }
+    }
+    return null;
+  };
+  BR.cityUnlocked = function (save, id) {
+    var city = BR.cityById(id);
+    if (!city) return false;
+    var total = save && save.stats ? num(save.stats.totalBanked, 0) : 0;
+    // A v1/v2 save's best single run also counts (see sanitizeStats).
+    if (save && save.best) total = Math.max(total, num(save.best.banked, 0));
+    return total >= (city.unlockBanked || 0);
+  };
+  BR.equipCity = function (save, id) {
+    if (!save || typeof save !== 'object') return false;
+    if (!BR.cityUnlocked(save, id)) return false;
+    save.city = id;
+    return true;
+  };
+
+  function achievementMetric(save, metric) {
+    var st = save.stats || {};
+    switch (metric) {
+      case 'totalBanked': return num(st.totalBanked, 0);
+      case 'bestBanked': return save.best ? num(save.best.banked, 0) : 0;
+      case 'bestLine': return Math.max(num(st.bestLine, 0),
+        save.best ? num(save.best.line, 0) : 0);
+      case 'bestTier': return num(st.bestTier, 0);
+      case 'bestVenues': return num(st.bestVenues, 0);
+      case 'onBeats': return num(st.onBeats, 0);
+      case 'cowNearMisses': return num(st.cowNearMisses, 0);
+      case 'blasts': return num(st.blasts, 0);
+      case 'totalCoinsEarned': return num(st.totalCoinsEarned, 0);
+      case 'shopOwned': return save.shop && Array.isArray(save.shop.owned)
+        ? save.shop.owned.length : 0;
+      case 'dailyStreak': return save.daily ? num(save.daily.streak, 0) : 0;
+      case 'dailyPlays': return save.daily ? num(save.daily.plays, 0) : 0;
+      default: return num(st[metric], 0);
+    }
+  }
+  // [{id,progress,target,unlocked,name,desc,reward}] — read-only view
+  // (canonicalizes the save in place, never unlocks/credits).
+  BR.achievementProgress = function (save) {
+    if (!save || typeof save !== 'object') save = BR.defaultSave();
+    // Render calls this per frame on the trophies screen: a canonical
+    // save (the normal case) must not be re-sanitized/replaced 60x/s.
+    if (!save.stats || !save.best || !save.daily || !save.shop ||
+        !save.achievements || !save.achievements.unlocked) {
+      assignCanonical(save, sanitize(save));
+    }
+    return (BR.ACHIEVEMENTS || []).map(function (a) {
+      return {
+        id: a.id, name: a.name, desc: a.desc, reward: a.reward,
+        progress: Math.min(achievementMetric(save, a.metric), a.target),
+        target: a.target,
+        unlocked: a.id in save.achievements.unlocked
+      };
+    });
+  };
+  // Unlock every achievement whose metric has reached target, credit
+  // each reward exactly once (unlocked map is the guard), and return
+  // the newly unlocked achievement objects for toasts. Optional
+  // dateKey stamps the unlock (daily runs); defaults to today IST.
+  BR.checkAchievements = function (save, dateKey) {
+    if (!save || typeof save !== 'object') return [];
+    assignCanonical(save, sanitize(save));
+    var stamp = dateKeyOrNull(dateKey) || todayKey();
+    var newly = [];
+    (BR.ACHIEVEMENTS || []).forEach(function (a) {
+      if (a.id in save.achievements.unlocked) return;
+      if (achievementMetric(save, a.metric) >= a.target) {
+        save.achievements.unlocked[a.id] = stamp;
+        save.coins += a.reward;
+        save.stats.totalCoinsEarned += a.reward;
+        newly.push(Object.assign({}, a));
+      }
+    });
+    return newly;
+  };
+
   BR.defaultSave = function () {
     return {
       v: SAVE_VERSION,
@@ -288,7 +491,14 @@ globalThis.BR = globalThis.BR || {};
       tutorialDone: false,
       difficulty: 'baraat', // v2: chill|baraat|dhamaka (v1 saves default here)
       lastRun: null, // v2: stats of last exited/finished run for menu card
-      shop: defaultShop() // shop add-on: owned/equipped/upgrades
+      shop: defaultShop(), // shop add-on: owned/equipped/upgrades
+      // v3 (additive; v1/v2 saves migrate to these defaults)
+      stats: defaultStats(),
+      history: [],
+      city: 'mumbai',
+      achievements: { unlocked: {} },
+      daily: defaultDaily(),
+      festival: 'auto'
     };
   };
 
@@ -331,17 +541,36 @@ globalThis.BR = globalThis.BR || {};
     save.difficulty = (raw.difficulty === 'chill' || raw.difficulty === 'dhamaka')
       ? raw.difficulty : 'baraat';
     if (raw.lastRun && typeof raw.lastRun === 'object') {
+      // Share identity rides along: menu Share after exit/reload must
+      // still say Daily/date/city/tier/character of THAT run.
       save.lastRun = {
         distance: num(raw.lastRun.distance, 0),
         banked: num(raw.lastRun.banked, 0),
         coins: num(raw.lastRun.coins, 0),
         maxLine: num(raw.lastRun.maxLine, 0),
-        venues: num(raw.lastRun.venues, 0)
+        venues: num(raw.lastRun.venues, 0),
+        daily: raw.lastRun.daily === true,
+        dateKey: dateKeyOrNull(raw.lastRun.dateKey),
+        city: BR.cityById(raw.lastRun.city) ? raw.lastRun.city : 'mumbai',
+        tier: TIER_NAMES.indexOf(raw.lastRun.tier) >= 0 ? raw.lastRun.tier : null,
+        character: typeof raw.lastRun.character === 'string' &&
+          raw.lastRun.character.length <= 24 ? raw.lastRun.character : null
       };
     }
     // Shop migration: pre-shop (v1/v2) saves have no shop field and
     // get starter defaults; coins/best above are preserved as-is.
     save.shop = sanitizeShop(raw.shop);
+    // V3 migration: same story — absent fields get defaults, present
+    // fields are type/range sanitized. Unknown OR locked city -> mumbai
+    // (like shop sanitize falling back when equipped item isn't owned).
+    save.stats = sanitizeStats(raw.stats, save.best);
+    save.history = sanitizeHistory(raw.history);
+    save.city = (BR.cityById(raw.city) && BR.cityUnlocked(save, raw.city))
+      ? raw.city : 'mumbai';
+    save.achievements = sanitizeAchievements(raw.achievements);
+    save.daily = sanitizeDaily(raw.daily);
+    save.festival = ['auto', 'off', 'diwali', 'holi', 'monsoon']
+      .indexOf(raw.festival) >= 0 ? raw.festival : 'auto';
     return save;
   }
 
@@ -360,6 +589,12 @@ globalThis.BR = globalThis.BR || {};
     save.difficulty = clean.difficulty;
     save.lastRun = clean.lastRun;
     save.shop = clean.shop;
+    save.stats = clean.stats;
+    save.history = clean.history;
+    save.city = clean.city;
+    save.achievements = clean.achievements;
+    save.daily = clean.daily;
+    save.festival = clean.festival;
   }
 
   function resolveStorage(storage) {
@@ -431,6 +666,11 @@ globalThis.BR = globalThis.BR || {};
   // Missions unlocked by this run start progressing next run.
   // Returns missions completed by this run and the bonus coins they paid;
   // run coins are added to save.coins on top of that bonus.
+  // V3: also folds lifetime stats + top-5 history, then checks
+  // achievements (rewards credited inside checkAchievements, NOT in
+  // coinsEarned, which keeps its v2 mission-bonus meaning) and
+  // returns them as `achievements`. Exactly-once is the caller's job,
+  // as before: calling this twice for one run double-counts the run.
   BR.applyRunToSave = function (save, stats) {
     if (!save || typeof save !== 'object') save = BR.defaultSave();
     // Canonicalize first; shop survives a run untouched (assignCanonical).
@@ -481,7 +721,36 @@ globalThis.BR = globalThis.BR || {};
       }
     });
     save.coins += coinsEarned;
-    return { completed: completed, coinsEarned: coinsEarned };
+
+    // V3 lifetime stats + history. Playtime accepts runStats.playtime
+    // (v3) or .time (v2). Tier accepts tierLevel or the tier name.
+    var st = save.stats;
+    st.totalBanked += Math.floor(banked);
+    st.totalCoinsEarned += Math.floor(coins) + coinsEarned;
+    st.playtimeSec = Math.round((st.playtimeSec +
+      num(stats.playtime != null ? stats.playtime : stats.time, 0)) * 10) / 10;
+    st.bestLine = Math.max(st.bestLine, Math.floor(maxLine));
+    st.cowNearMisses += Math.floor(num(stats.cowNearMisses, 0));
+    st.onBeats += Math.floor(values.onBeats);
+    st.blasts += Math.floor(values.blasts);
+    st.bestVenues = Math.max(st.bestVenues, Math.floor(values.venues));
+    var tierLevel = typeof stats.tierLevel === 'number'
+      ? clampInt(stats.tierLevel, 3)
+      : Math.max(0, TIER_NAMES.indexOf(stats.tier));
+    st.bestTier = Math.max(st.bestTier, tierLevel);
+    var dateKey = dateKeyOrNull(stats.dateKey) ||
+      dateKeyOrNull(stats.daily) || todayKey();
+    save.history = sanitizeHistory(save.history.concat([{
+      dateKey: dateKey,
+      distance: distance, banked: banked, coins: coins,
+      maxLine: maxLine,
+      tier: TIER_NAMES[tierLevel],
+      city: BR.cityById(stats.city) ? stats.city : save.city,
+      daily: stats.daily === true || !!dateKeyOrNull(stats.daily)
+    }]));
+    var achievements = BR.checkAchievements(save, dateKey);
+    return { completed: completed, coinsEarned: coinsEarned,
+      achievements: achievements };
   };
 })(globalThis.BR);
 if (typeof module !== 'undefined' && module.exports) module.exports = globalThis.BR;

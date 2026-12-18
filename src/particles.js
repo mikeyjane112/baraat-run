@@ -45,6 +45,16 @@ globalThis.BR = globalThis.BR || {};
     confettiRain: { n: 38, sp: [10, 60], life: [1.6, 2.6], size: [4, 7], grav: 90, drag: 1.1, up: 0, shape: 2,
                 rain: true, spreadX: 270, yOff: [-190, -30], alpha: 1,
                 colors: ['marigold', 'teal', 'pink', 'cream'] },
+    // Festival kinds (V3): monsoon rain streaks, holi powder puffs,
+    // diwali diya glow motes. Hex colours bypass the CONFIG name map.
+    rain:     { n: 26, sp: [0, 0],     life: [0.5, 0.9],  size: [2, 3.5], grav: 0,   drag: 0,   up: 0,    shape: 9,
+                rain: true, spreadX: 270, yOff: [-160, -10], fall: [620, 860], alpha: 0.55,
+                colors: ['#BFE7F7', '#DFF3FA', '#7FB6C9'] },
+    powder:   { n: 22, sp: [30, 150],  life: [0.8, 1.6],  size: [5, 11],  grav: 60,  drag: 2.4, up: -70,  shape: 7,
+                grow: [10, 26], alpha: 0.4,
+                colors: ['#EF476F', '#0E7C7B', '#FFB627', '#7C4DBD', '#4CC9F0'] },
+    diyaGlow: { n: 12, sp: [8, 42],    life: [1.1, 2.0],  size: [3, 6],   grav: -46, drag: 1.2, up: -64,  shape: 10,
+                alpha: 0.85, colors: ['#FFC94D', '#FFE9A8', '#F2762E'] },
     blast:    { parts: [
                   { kind: 'ring', n: 1, growScale: 1.9, sizeScale: 1.4 },  // shockwave
                   { kind: 'ring', n: 1, growScale: 1.0, sizeScale: 0.8 },  // inner ring
@@ -99,7 +109,7 @@ globalThis.BR = globalThis.BR || {};
       p.x = sx + rand(-spec.spreadX, spec.spreadX);
       p.y = sy + rand(spec.yOff[0], spec.yOff[1]);
       p.vx = rand(-36, 36) * speedScale;
-      p.vy = rand(90, 190) * (reduced ? 0.6 : 1);
+      p.vy = (spec.fall ? rand(spec.fall[0], spec.fall[1]) : rand(90, 190)) * (reduced ? 0.6 : 1);
     } else if (spec.shape === 6) {
       // Ring: fixed centre, expansion handled by grow in update.
       p.x = sx; p.y = sy; p.vx = 0; p.vy = 0;
@@ -117,7 +127,7 @@ globalThis.BR = globalThis.BR || {};
     var cname = spec.colors[ci];
     // Reduced-motion fireworks: no bright cream flash core.
     if (reduced && kind === 'firework' && cname === 'cream') cname = 'teal';
-    p.color = col(cname);
+    p.color = (cname && cname[0] === '#') ? cname : col(cname);
   }
 
   function burstKind(pool, sx, sy, kind, part) {
@@ -166,9 +176,9 @@ globalThis.BR = globalThis.BR || {};
       if (d < 0) d = 0;
       p.vx *= d;
       p.vy = p.vy * d + p.grav * dt;
-      if (p.shape === 1 || p.shape === 2 || p.shape === 4) {
+      if (p.shape === 1 || p.shape === 2 || p.shape === 4 || p.shape === 10) {
         p.phase += dt * 9;
-        p.x += Math.sin(p.phase) * 34 * dt;
+        p.x += Math.sin(p.phase) * (p.shape === 10 ? 16 : 34) * dt;
       }
       if (p.shape === 7) p.size += p.grow * dt; // dust puff expands
       p.x += p.vx * dt;
@@ -202,7 +212,27 @@ globalThis.BR = globalThis.BR || {};
         ctx.moveTo(p.x, p.y);
         ctx.lineTo(p.x - p.vx * 0.035, p.y - p.vy * 0.035);
         ctx.stroke();
-      } else if (p.shape === 7) { // dust puff
+      } else if (p.shape === 9) { // rain streak along fall velocity
+        ctx.strokeStyle = p.color;
+        ctx.lineWidth = Math.max(1, s * 0.7);
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(p.x, p.y);
+        ctx.lineTo(p.x - p.vx * 0.02, p.y - p.vy * 0.028);
+        ctx.stroke();
+      } else if (p.shape === 10) { // diya glow mote: halo + warm core
+        ctx.save();
+        ctx.globalAlpha = fade * p.alpha * 0.35;
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, s * 2.3, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, s * (0.6 + 0.4 * t), 0, Math.PI * 2);
+        ctx.fill();
+      } else if (p.shape === 7) { // dust / powder puff
         ctx.fillStyle = p.color;
         ctx.beginPath();
         ctx.arc(p.x, p.y, s, 0, Math.PI * 2);

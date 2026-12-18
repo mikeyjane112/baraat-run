@@ -4,7 +4,7 @@ const path = require('path');
 const vm = require('vm');
 
 const root = path.join(__dirname, '..');
-const ORDER = ['config', 'rng', 'collide', 'save', 'spawn', 'logic',
+const ORDER = ['config', 'rng', 'collide', 'save', 'meta', 'spawn', 'logic',
                'particles', 'audio', 'render', 'main'];
 
 // Bundle diet tokenizer: drops comments, blank lines, indentation and
@@ -16,7 +16,9 @@ function slim(code) {
   let out = '';
   let i = 0;
   let prev = ''; // last significant emitted char (normal context)
-  const regexAfter = '(=,:;!&|?{}[]+-*%<>^~';
+  // NOTE: ']' and '}' deliberately absent — division after arr[i] or a
+  // block/object must not be misread as a regex literal (pass-3 finding).
+  const regexAfter = '(=,:;!&|?{[(+-*%<>^~';
   while (i < code.length) {
     const c = code[i];
     const next = code[i + 1] || '';
@@ -44,7 +46,7 @@ function slim(code) {
       continue;
     }
     if (c === '/' && (prev === '' || regexAfter.includes(prev) ||
-        /(?:return|typeof|case|in|of|new|delete|void|instanceof)$/.test(out))) {
+        /(?:^|[^A-Za-z0-9_$])(?:return|typeof|case|in|of|new|delete|void|instanceof)$/.test(out))) {
       // regex literal verbatim (handle escapes + character classes)
       let j = i + 1;
       let inClass = false;
@@ -69,8 +71,15 @@ function slim(code) {
       while (j < code.length && (code[j] === ' ' || code[j] === '\t' || code[j] === '\r')) j++;
       const after = code[j] || '';
       const before = out[out.length - 1] || '';
-      if (before && before !== '\n' && after && after !== '\n' &&
-          !'{}()[];,'.includes(before) && !'{}()[];,'.includes(after)) out += ' ';
+      // Drop space around operators too, except where merging would
+      // change meaning: ++/--, // or /*, digit-dot (1 .toString).
+      var ops = '{}()[];,=<>!&|?:.+-*/%';
+      var danger = (before === after && '+-'.includes(before)) ||
+        (before === '/' && '/*'.includes(after)) ||
+        (/[0-9]/.test(before) && after === '.') ||
+        (before === '.' && /[0-9]/.test(after));
+      if (before && before !== '\n' && after && after !== '\n' && !danger &&
+          !ops.includes(before) && !ops.includes(after)) out += ' ';
       i = j;
       continue;
     }
@@ -91,7 +100,7 @@ for (const name of ORDER) {
   const file = path.join(root, 'src', name + '.js');
   const code = fs.readFileSync(file, 'utf8');
   new vm.Script(code, { filename: name + '.js' }); // syntax check
-  js += '\n/* ===== ' + name + '.js ===== */\n' + slim(code) + '\n';
+  js += slim(code) + '\n';
 }
 new vm.Script(js, { filename: 'bundle.js' });
 
@@ -104,7 +113,7 @@ if (external) throw new Error('external references found: ' + external.join(', '
 
 const bytes = Buffer.byteLength(html, 'utf8');
 const kb = (bytes / 1024).toFixed(1);
-if (bytes > 250 * 1024) throw new Error('bundle too big: ' + kb + 'KB > 250KB');
+if (bytes > 280 * 1024) throw new Error('bundle too big: ' + kb + 'KB > 280KB');
 
 fs.mkdirSync(path.join(root, 'dist'), { recursive: true });
 const out = path.join(root, 'dist', 'index.html');

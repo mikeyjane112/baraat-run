@@ -93,13 +93,13 @@ test('audio: Node no-op safety — create/ensure/play/update/mute never throw', 
   assert.equal(audio.muted, false);
 });
 
-test('bundle: dist/index.html offline + <250KB v2 gate (guarded; coordinator owns build)', (t) => {
+test('bundle: dist/index.html offline + <280KB v3 gate (guarded; coordinator owns build)', (t) => {
   const dist = path.join(__dirname, '..', 'dist', 'index.html');
   if (!fs.existsSync(dist)) return t.skip('dist/index.html not built yet');
   const html = fs.readFileSync(dist, 'utf8');
   const kb = Buffer.byteLength(html) / 1024;
   t.diagnostic(`dist/index.html ${kb.toFixed(1)}KB`);
-  assert.ok(kb < 250, `bundle ${kb.toFixed(1)}KB < 250KB (v2 gate; was 200KB in v1)`);
+  assert.ok(kb < 280, `bundle ${kb.toFixed(1)}KB < 280KB (v3 gate; was 250KB in v2)`);
   assert.ok(!/(src|href)\s*=\s*["']https?:\/\//i.test(html), 'no external asset refs');
   assert.ok(!/@import\s+url\(https?:/i.test(html), 'no external CSS imports');
 });

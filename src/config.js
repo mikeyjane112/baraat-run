@@ -337,6 +337,57 @@ globalThis.BR = globalThis.BR || {};
       perkStats: { coinMult: 1.05 } }
   ];
 
+  // ---------- cities (v3) ----------
+  // Unlock by save.stats.totalBanked (lifetime dancers banked). A
+  // typical run banks ~15-25, so Delhi lands in ~5-8 runs, Jaipur in
+  // ~12-18, Kolkata ~25-35 and Bengaluru is the long stretch.
+  // `emphasis` is an obstacle kind spawn.js weights more heavily
+  // (weights only — chunk fairness/gating unchanged). sky/accent/
+  // building (+palette mirror) are render theming hooks; signs are
+  // shop-board words render can cycle on buildings.
+  BR.CITIES = [
+    { id: 'mumbai', name: 'Mumbai', unlockBanked: 0, emphasis: 'scooter',
+      signs: ['CHAI', 'VADA PAV', 'LOCAL', 'BANDRA', 'JUHU'],
+      sky: '#4CC9F0', accent: '#FFB627', building: '#F4A261',
+      palette: { sky: '#4CC9F0', accent: '#FFB627', building: '#F4A261', building2: '#E76F51', street: '#F4E3C1' } },
+    { id: 'delhi', name: 'Delhi', unlockBanked: 100, emphasis: 'barricade',
+      signs: ['CHAAT', 'METRO', 'PARANTHE', 'DILLI', 'CONNAUGHT'],
+      sky: '#FFD166', accent: '#E4572E', building: '#C1666B',
+      palette: { sky: '#FFD166', accent: '#E4572E', building: '#C1666B', building2: '#8D5A5A', street: '#F1DCC4' } },
+    { id: 'jaipur', name: 'Jaipur', unlockBanked: 250, emphasis: 'cow',
+      signs: ['LASSI', 'HAWA MAHAL', 'JOHARI', 'PINK CITY', 'KACHORI'],
+      sky: '#FFAFCC', accent: '#EF476F', building: '#E5989B',
+      palette: { sky: '#FFAFCC', accent: '#EF476F', building: '#E5989B', building2: '#B56576', street: '#F7E1D7' } },
+    { id: 'kolkata', name: 'Kolkata', unlockBanked: 500, emphasis: 'puddle',
+      signs: ['ROSOGOLLA', 'TRAM', 'HOWRAH', 'MISHTI', 'PARK ST'],
+      sky: '#90E0C5', accent: '#0E7C7B', building: '#D9AE5F',
+      palette: { sky: '#90E0C5', accent: '#0E7C7B', building: '#D9AE5F', building2: '#9C7A3C', street: '#EDE0C8' } },
+    { id: 'bengaluru', name: 'Bengaluru', unlockBanked: 900, emphasis: 'shifter',
+      signs: ['FILTER COFFEE', 'IDLI', 'MG ROAD', 'METRO', 'DOSA'],
+      sky: '#A7C957', accent: '#386641', building: '#BCB8B1',
+      palette: { sky: '#A7C957', accent: '#386641', building: '#BCB8B1', building2: '#6A994E', street: '#EFE6D5' } }
+  ];
+
+  // ---------- achievements (v3) ----------
+  // metric keys are resolved by save.js achievementMetric() from
+  // save.stats / save.best / save.shop.owned / save.daily.
+  // Rewards are modest vs a ~100-coin run: early ones are a nudge,
+  // the stretch ones (streak 7, 500 banked) pay like a good run.
+  BR.ACHIEVEMENTS = [
+    { id: 'first-bank', name: 'Pehli Delivery', desc: 'Bank your first dancer at a venue', metric: 'totalBanked', target: 1, reward: 25 },
+    { id: 'bank-25-run', name: 'Full Baraat Delivery', desc: 'Bank 25 dancers in one run', metric: 'bestBanked', target: 25, reward: 100 },
+    { id: 'line-30', name: 'Tees Ka Tadka', desc: 'Grow a line of 30 dancers', metric: 'bestLine', target: 30, reward: 150 },
+    { id: 'dhamaka-tier', name: 'DHAMAKA!', desc: 'Reach the DHAMAKA combo tier', metric: 'bestTier', target: 3, reward: 150 },
+    { id: 'onbeat-10', name: 'Beat Pe Beat', desc: 'Hit 10 on-beat dhol blasts in total', metric: 'onBeats', target: 10, reward: 75 },
+    { id: 'cow-whisperer', name: 'Cow Whisperer', desc: 'Near-miss 10 cows in total', metric: 'cowNearMisses', target: 10, reward: 75 },
+    { id: 'daily-first', name: 'Aaj Ka Baraat', desc: 'Play your first Daily Baraat', metric: 'dailyPlays', target: 1, reward: 50 },
+    { id: 'streak-3', name: 'Teen Din Josh', desc: 'Reach a 3-day daily streak', metric: 'dailyStreak', target: 3, reward: 100 },
+    { id: 'streak-7', name: 'Hafta Bhar Baraat', desc: 'Reach a 7-day daily streak', metric: 'dailyStreak', target: 7, reward: 250 },
+    { id: 'collector-5', name: 'Shop Collector', desc: 'Own 5 shop items', metric: 'shopOwned', target: 5, reward: 50 },
+    { id: 'venues-5-run', name: 'Venue Hopper', desc: 'Deliver to 5 venues in one run', metric: 'bestVenues', target: 5, reward: 125 },
+    { id: 'banked-500', name: 'Paanch Sau Paar', desc: 'Bank 500 dancers in total', metric: 'totalBanked', target: 500, reward: 200 }
+  ];
+
   // Starter (price 0) item per equippable category; save.js defaults
   // owned/equipped from these and falls back to them on bad data.
   BR.SHOP_STARTERS = {

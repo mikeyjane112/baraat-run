@@ -14,7 +14,7 @@ dhol — is drawn and synthesized in code.
 ## Play it
 
 Open **`dist/index.html`** in any browser — phone or desktop. Single
-self-contained file (~241KB), works offline and from `file://`, shareable
+self-contained file (~277KB), works offline and from `file://`, shareable
 as-is (e.g. WhatsApp).
 
 ## Controls
@@ -69,6 +69,22 @@ Classic Dhol Player + starter cosmetics are owned from the start. First
 character lands in ~3–5 runs; top items are stretch goals. Equipped
 character/dhol/outfits/theme render in game and on the menu.
 
+## Daily, cities, trophies, festivals (v3)
+
+- **Daily Street**: one date-seeded street for everyone each IST day —
+  same chunks, daily mission (+100 coins), streak with one freeze per ISO
+  week, daily best, countdown to the next daily on the Daily screen.
+- **Share card**: results → SHARE renders a 1080×1350 card (banked,
+  distance, best line, coins, tier, character, city, daily badge) —
+  save PNG, system share sheet where available, or copy a challenge line.
+- **Cities**: Mumbai → Delhi (100 total banked) → Jaipur (250) → Kolkata
+  (500) → Bengaluru (900). Each re-themes signs/palette and emphasises a
+  signature hazard (scooters, barricades, cow, puddles, shifters).
+- **Trophies + stats**: 12 achievements with coin rewards and toasts,
+  lifetime stats and top-5 runs history. All local, v1/v2 saves migrate.
+- **Festival seasons**: Diwali/Holi/monsoon overlays auto by date
+  (approx. season windows), preview/force/off from the menu festival button.
+
 ## Sound
 
 100% WebAudio synth, zero audio files. The dhol is modelled as two heads —
@@ -82,11 +98,11 @@ Starts on first tap; mute persists; game reads fully muted.
 ## Build & test
 
 ```sh
-node tools/build.js          # concat src/ -> dist/index.html (fails if >250KB or external refs)
-node --test 'test/*.test.js' # 110 tests incl. 10,000-chunk fairness fuzz + shop
+node tools/build.js          # concat src/ -> dist/index.html (fails if >280KB or external refs)
+node --test 'test/*.test.js' # 154 tests incl. 10,000-chunk fairness fuzz + shop + v3 meta
 ```
 
-Source: `src/config|rng|collide|save|spawn|logic|particles|audio|render|main.js`
+Source: `src/config|rng|collide|save|meta|spawn|logic|particles|audio|render|main.js`
 (pure logic Node-testable; `ARCHITECTURE.md` is the module contract).
 540×960 logical portrait, DPR-capped, sprite-cached, pooled particles,
 reduced-motion respected.
@@ -96,9 +112,26 @@ blast/gate/exit/shop sims, render smoke across modes/themes/shop tabs.
 **Not** verified here (no browser in build VM): exact visuals, touch feel,
 fps and dhol mix on a real phone — Pratik's playtest is the gate.
 
+## Distribution (ready, not published)
+
+- **PWA**: `manifest.webmanifest` + `icon.svg` + `sw.js` (cache-first,
+  versioned `baraat-run-v3` — bump on release). Registered only on http(s);
+  the single-file build still works offline from `file://`. Chrome's
+  install prompt generally wants PNG 192/512 icons — see
+  `docs/STORE-LISTING.md` for the generate-at-deploy fix (repo snapshot
+  pushes are UTF-8 only, so no binary icons are committed).
+- **GitHub Pages**: `.github/workflows/pages.yml` builds and deploys on
+  push to `main`. One-time enable by repo owner: **Settings → Pages →
+  Build and deployment → Source: GitHub Actions**. Then live at
+  `https://mikeyjane112.github.io/baraat-run/`.
+- **Store + growth pack**: `docs/STORE-LISTING.md` (Play listing, data
+  safety, screenshot list, Capacitor checklist + costs) and
+  `docs/REEL-KIT.md` (3 ready Reel scripts for @dev.prat1k). Nothing has
+  been published or posted.
+
 ## Next steps
 
-1. Pratik playtests v2; tune feel/difficulty/dhol mix from feedback.
-2. Host → PWA manifest/service worker for installable offline play.
-3. Capacitor wrapper for Play Store (Android Studio, own keystore, $25 fee).
-4. Later meta: daily seeded street, share card, festival overlays.
+1. Pratik playtests v3; tune feel/difficulty/dhol mix/shop prices.
+2. Enable GitHub Pages (steps above) for a shareable link + PWA install.
+3. Shoot Reel 1 from `docs/REEL-KIT.md`; share-card loop does the rest.
+4. Capacitor wrapper for Play Store when ready (see store checklist).

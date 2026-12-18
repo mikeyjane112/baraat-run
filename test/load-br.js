@@ -1,20 +1,33 @@
 'use strict';
 /* Shared loader + helpers for the Baraat Run QA suite.
-   Loads src modules in build order (config,rng,collide,save,spawn,logic,
-   particles,audio) exactly as ARCHITECTURE.md specifies; each attaches to
-   global BR. Tests assert the contract, reading tuning from BR.CONFIG. */
+   Loads src modules in build order (config,rng,collide,save,meta,spawn,
+   logic,particles,audio) exactly as ARCHITECTURE.md / tools/build.js
+   specify; each attaches to global BR. Tests assert the contract,
+   reading tuning from BR.CONFIG.
+   v3: 'meta' is OPTIONAL at load time — while the Phase 4 swarm is still
+   landing it, a missing src/meta.js must not crash the whole harness
+   (the 110 v2 tests keep running). It is reported via `missingOptional`
+   so v3 tests can fail clearly, naming the missing module. Every other
+   module is required and still throws here if absent. */
 const fs = require('node:fs');
 const path = require('node:path');
 
 const SRC = path.join(__dirname, '..', 'src');
-const ORDER = ['config', 'rng', 'collide', 'save', 'spawn', 'logic', 'particles', 'audio'];
+const ORDER = ['config', 'rng', 'collide', 'save', 'meta', 'spawn', 'logic', 'particles', 'audio'];
+const OPTIONAL = ['meta'];
 
-const missing = ORDER.filter((m) => !fs.existsSync(path.join(SRC, m + '.js')));
+const missing = ORDER.filter((m) => !OPTIONAL.includes(m) &&
+  !fs.existsSync(path.join(SRC, m + '.js')));
 if (missing.length) {
   throw new Error('Baraat Run src modules missing (parallel build not landed yet): ' +
     missing.map((m) => 'src/' + m + '.js').join(', '));
 }
-for (const m of ORDER) require(path.join(SRC, m + '.js'));
+const missingOptional = OPTIONAL.filter((m) =>
+  !fs.existsSync(path.join(SRC, m + '.js')));
+for (const m of ORDER) {
+  if (missingOptional.includes(m)) continue;
+  require(path.join(SRC, m + '.js'));
+}
 const BR = globalThis.BR;
 if (!BR) throw new Error('src modules did not attach global BR');
 
@@ -101,4 +114,4 @@ function fakeStorage(initial) {
   };
 }
 
-module.exports = { BR, entity, freshRun, suppressSpawns, stepFor, giveLine, fakeStorage };
+module.exports = { BR, entity, freshRun, suppressSpawns, stepFor, giveLine, fakeStorage, missingOptional };

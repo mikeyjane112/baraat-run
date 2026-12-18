@@ -206,6 +206,9 @@ globalThis.BR = globalThis.BR || {};
         tier.name.toUpperCase() + '!', tier.level);
     }
     state._tierLevel = tier.level;
+    if (state.stats && tier.level > (state.stats.bestTierLevel || 0)) {
+      state.stats.bestTierLevel = tier.level; // v3 DHAMAKA achievement
+    }
     return tier;
   }
 
@@ -350,8 +353,34 @@ globalThis.BR = globalThis.BR || {};
       joined: 0, shed: 0, maxLine: 0, nearMisses: 0, bankedBest: 0,
       // v2
       blasts: 0, onBeats: 0, gates: 0, choiceGates: 0,
-      hits: 0, shieldSaves: 0, bankedValueBest: 0, overflow: 0
+      hits: 0, shieldSaves: 0, bankedValueBest: 0, overflow: 0,
+      cowNearMisses: 0, bestTierLevel: 0 // v3
     };
+  }
+
+  // V3 city/festival/daily resolution. City id validated against
+  // BR.CITIES when present (unknown -> mumbai); emphasis is the
+  // obstacle kind spawn weights. Daily may be true or a dateKey
+  // string; festival may be an id string or a meta festival object,
+  // stored as given for render (null = none/off resolved by main).
+  function resolveCity(id, save, state) {
+    var want = id || (save && save.city) || (state && state.city) || 'mumbai';
+    var cities = Array.isArray(BR.CITIES) ? BR.CITIES : [];
+    for (var i = 0; i < cities.length; i++) {
+      if (cities[i] && cities[i].id === want) return cities[i];
+    }
+    return cities[0] || { id: 'mumbai', emphasis: null };
+  }
+  function applyRunContext(state, save, opts) {
+    var city = resolveCity(opts.city, save, state);
+    state.city = city.id;
+    state.cityEmphasis = opts.cityEmphasis || city.emphasis || null;
+    state.daily = opts.daily != null ? opts.daily
+      : (state.daily != null && opts.keepDaily ? state.daily : false);
+    state.dailyDate = typeof state.daily === 'string' ? state.daily
+      : (opts.dateKey || null);
+    state.festival = opts.festival !== undefined ? opts.festival : null;
+    state.festivalSetting = (save && save.festival) || 'auto';
   }
 
   BR.createGame = function (opts) {
@@ -388,6 +417,9 @@ globalThis.BR = globalThis.BR || {};
       outfit: 'outfitClassic', shopTheme: 'themeClassic',
       revivesMax: 1, revivesLeft: 1, revivesUsed: 0, reviveAvailable: true,
       easeT: 0,
+      // v3 run context (set properly by startRun)
+      daily: false, dailyDate: null, city: 'mumbai',
+      cityEmphasis: null, festival: null, festivalSetting: 'auto',
       // internal feel timers (not part of the render contract)
       _vx: 0, _comboT: 0, _venueEaseT: 0, _hitSlowT: 0, _pruneT: 0,
       _tierLevel: 0, _curveOffset: 0, _blastCoachUntil: 0, _fails: 0
@@ -396,6 +428,7 @@ globalThis.BR = globalThis.BR || {};
       state.difficulty = BR.difficultyProfile(opts.save.difficulty).name;
     }
     applyLoadout(state, resolveLoadout(opts.save, opts, null));
+    applyRunContext(state, opts.save, opts);
     return state;
   };
 
@@ -437,7 +470,16 @@ globalThis.BR = globalThis.BR || {};
       street: state.street || (p.venues + 1),
       difficulty: state.difficulty || C().DEFAULT_DIFFICULTY,
       tier: BR.comboTier(state).name,
+      tierLevel: Math.max(s.bestTierLevel || 0, BR.comboTier(state).level),
       time: state.time || 0,
+      // v3 (save/history/share/achievements read these)
+      playtime: state.time || 0,
+      city: state.city || 'mumbai',
+      daily: !!state.daily,
+      dateKey: state.dailyDate || null,
+      festival: state.festival && typeof state.festival === 'object'
+        ? state.festival.id : (state.festival || null),
+      cowNearMisses: s.cowNearMisses || 0,
       // Tutorial counts as done ONLY after the first bank AND the
       // blast-teach window that follows it (~35s bank + teach, so
       // time>40, or a blast actually fired). Exiting at 120m with
@@ -484,7 +526,7 @@ globalThis.BR = globalThis.BR || {};
     if (t < 16) return 'Collect the dancers!';
     if (t < 26) return 'Puddles scatter your line!';
     if (t < 40) return 'Deliver them to the venue!';
-    if (t < 52) return 'Tap on the beat — DHOL BLAST! 🥁';
+    if (t < 52) return 'Tap on the beat — DHOL BLAST!';
     if (t < 60) return 'Find the gap in the barricade!';
     return null;
   }
@@ -496,7 +538,7 @@ globalThis.BR = globalThis.BR || {};
       // the spawn coach for a few seconds, grace still protects the run.
       if (state._blastCoachUntil > state.time &&
           state.stats.blasts === 0) {
-        text = 'Tap on the beat — DHOL BLAST! 🥁';
+        text = 'Tap on the beat — DHOL BLAST!';
       } else if (typeof BR.tutorialCoach === 'function') {
         text = BR.tutorialCoach(state) || null;
       } else {
@@ -541,6 +583,7 @@ globalThis.BR = globalThis.BR || {};
     state.stats = freshStats();
     state.showHowTo = false;
     state.difficulty = resolveDifficulty(state, save, opts);
+    applyRunContext(state, save, opts); // v3 daily/city/festival
     state.street = 1;
     state.theme = 0;
     state.easeT = 0;
@@ -1243,6 +1286,9 @@ globalThis.BR = globalThis.BR || {};
         var hitDist = nhb.r + cfg.HEAD_R;
         if (lateral > hitDist && lateral <= hitDist + cfg.NEAR_BAND) {
           state.stats.nearMisses += 1;
+          if (e.kind === 'cow') {
+            state.stats.cowNearMisses = (state.stats.cowNearMisses || 0) + 1;
+          }
           addCombo(state, 1, e.x, e.y);
           p.coins += Math.min(p.combo, cfg.NEAR_COIN_CAP || 4);
           pushEvent(state, 'nearmiss', e.x, e.y, '', p.combo);

@@ -126,3 +126,56 @@ strings/regex preserved, vm syntax-checked), gate 250KB. Tests 110/110 incl.
 10,000-chunk fairness fuzz. Line cap 30, shed 20%, blast joins 6, bank mult
 cap 7.5, particles cap 220, shop 21 items, ghosts cap 30, HUD <=162px.
 Anti-slop passes 1+2 logged in SWARM-STATUS.md with weakest-5 + fixes.
+
+## V3 CONTRACT (Phase 4 — GET USERS; all agents code to this)
+New module src/meta.js (build order after save, before spawn): pure, no DOM creation.
+- BR.istDateKey(date)->'YYYY-MM-DD' in Asia/Kolkata (UTC+5:30 fixed offset, no tz db).
+- BR.dailySeed(dateKey)->uint32 deterministic hash; BR.dailyMission(dateKey)->{id,text,metric,target}
+  deterministic from date. BR.dailyInfo(save,nowDate)->{dateKey,seed,streak,freezeAvailable,
+  best:{dateKey,banked,coins,distance}|null,playedToday,mission,nextInMs}.
+- BR.recordDailyResult(save,result,dateKey)->{streak,freezeUsed,isBest,missionDone,bonus}
+  result={banked,coins,distance}; streak: consecutive IST days, 1 freeze per ISO week auto-applied
+  on a single missed day; same-day replay updates best only, no streak/bonus double-count.
+  Daily mission bonus coins credited once/day by caller via return.bonus (meta does not mint twice).
+- BR.festivalFor(dateKey,override)->{id:'diwali'|'holi'|'monsoon',name,tagline}|null; override
+  'auto'|'off'|festival id. Season windows data-driven (approx festival dates 2026-28 + monsoon
+  Jun15-Sep15); honest "season" labelling.
+- BR.shareCardData(stats,save,opts{dateKey,daily})->{banked,coins,distance,maxLine,tier,character,
+  city,dateKey,daily,headline}; BR.shareText(data)->string; BR.drawShareCard(ctx,W,H,data)
+  draws 1080x1350 card in game style with plain canvas calls only (testable with stub ctx),
+  no emoji, no external assets. Main owns canvas creation/download/WebShare/clipboard.
+Config: BR.CITIES=[{id,name,unlockBanked,signs[],sky,accent,emphasis}] Mumbai(0),Delhi,Jaipur,
+Kolkata,Bengaluru — unlock by save.stats.totalBanked; emphasis = obstacle kind spawn weights.
+BR.ACHIEVEMENTS=[{id,name,desc,metric,target,reward}] >=10.
+Save additions (defensive defaults, v1/v2 migrate): save.stats={totalBanked,totalCoinsEarned,
+totalCoinsSpent,playtimeSec,bestLine,cowNearMisses,onBeats,blasts}; save.history=[top5
+{dateKey,distance,banked,coins,maxLine,tier,city,daily}]; save.city='mumbai';
+save.achievements={unlocked:{id:dateKey}}; save.daily={lastDate,streak,freezeWeek,best,missionDate,plays};
+save.festival='auto'. APIs: BR.cityById(id), BR.cityUnlocked(save,id), BR.equipCity(save,id)->bool,
+BR.checkAchievements(save)->[newly unlocked...] (credits reward coins once, uses stats/shop/daily),
+BR.achievementProgress(save). applyRunToSave extended: updates stats/history/best, returns
+{completed,coinsEarned,achievements:[...]} — exactly-once semantics preserved by caller.
+Logic: startRun opts {seed,daily,city,festival} stored on state; runStats adds tier name, city,
+daily, cowNearMisses, onBeats, blasts, playtime. City emphasis passed via state to spawn weights.
+Spawn: seeded chunks already deterministic given seed; daily uses seed=dailySeed + tutorial off.
+Render: state.screen null|'daily'|'city'|'stats'|'achievements'|'share' (showShop/showHowTo keep
+working); buttons daily,city,stats,achievements,share,shareSave,shareCopy,screenBack,city_<id>,
+festivalCycle; menu shows Daily (streak), City name, festival banner when active; results shows
+Share + daily-best comparison when state.daily; achievement toast queue state.toasts drawn eased.
+City palette/signs theme the street; festival overlay particles/palette accents, reduced-motion safe.
+Main: wires screens/buttons, daily start (seed+dateKey, no tutorial), recordDailyResult+bonus once
+at run end, share PNG download + navigator.share files if available + clipboard fallback,
+festival cycle persist, achievement toasts from applyRun result, SW registration only http(s).
+Distribution files (not in dist bundle): manifest.webmanifest, icon.svg, sw.js (cache-first,
+versioned), .github/workflows/pages.yml (build, copy pwa files into dist, deploy Pages),
+docs/STORE-LISTING.md, docs/REEL-KIT.md. Bundle gate v3: <280KB, 0 external refs in dist.
+
+## V3 FINAL (Phase 4 complete)
+Dist 276.6KB single offline file (gate 280KB; slim tokenizer operator-spacing
++ regex/division guard), 0 external refs. Tests 154/154 incl. 10k fairness
+fuzz, daily determinism/streak/freeze, share card, city/achievements,
+save migration, festival windows, distribution validity, pass-3 regressions.
+Daily mission bonus 100 once/day; cities unlock 0/100/250/500/900 total
+banked; 12 achievements; PWA manifest/icon.svg/sw.js (cache baraat-run-v3,
+bump per release) + Pages workflow + store/reel docs — files only, nothing
+published. Anti-slop pass 3 logged in SWARM-STATUS.md.
