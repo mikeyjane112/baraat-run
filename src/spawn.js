@@ -30,8 +30,8 @@
   var BR = (globalThis.BR = globalThis.BR || {});
 
   // ---------- config fallbacks ----------
-  var FALLBACK_PALETTE = ['#FFB627', '#0E7C7B', '#1D3557', '#E85D9E',
-    '#7B5EA7', '#2E9E5B', '#FF7A45', '#3A86FF'];
+  var FALLBACK_PALETTE = ['#FFB627', '#0E7C7B', '#1D3557', '#EF476F',
+    '#5A6B8A', '#2E9E5B', '#F2762E', '#4361EE'];
   function cfg() { return BR.CONFIG || {}; }
   function speed0() { return cfg().SPEED0 || 250; }
   function palette() {
@@ -51,27 +51,63 @@
   // boundary is >= 600px and inside a chunk >= 420px (reaction floor).
   var ROW_MIN = 300, ROW_MAX = 900;
 
-  function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
+  function clamp(v, a, b) {
+    if (typeof v !== 'number' || v !== v) return a; // NaN / wrong type
+    return v < a ? a : (v > b ? b : v); // +/-Infinity clamp to bounds
+  }
+  function finite(v, fallback) {
+    return typeof v === 'number' && isFinite(v) ? v : fallback;
+  }
 
   // Wrap any rng shape ({next,range,int,pick,chance}) defensively.
+  // Outputs are sanitized to their contract ranges, so a broken rng
+  // (NaN / out-of-range / non-function members) cannot stamp NaN
+  // coordinates into entities. The real mulberry32 rng already obeys
+  // every range, so chunk sequences (and the fairness fuzz) are
+  // bit-identical for legitimate callers.
   function wrapRng(rng) {
     // Deterministic fallback (never Math.random): daily runs must be
     // reproducible from seed alone, even if a caller forgets the rng.
     var fb = 123456789;
-    var next = (rng && rng.next) ? function () { return rng.next(); }
-      : function () {
-          fb = (fb * 1664525 + 1013904223) >>> 0;
-          return fb / 4294967296;
-        };
+    function fallbackNext() {
+      fb = (fb * 1664525 + 1013904223) >>> 0;
+      return fb / 4294967296;
+    }
+    var rawNext = rng && typeof rng.next === 'function'
+      ? function () { return rng.next(); } : fallbackNext;
+    function next() {
+      var v = rawNext();
+      return typeof v === 'number' && isFinite(v)
+        ? Math.min(0.999999999, Math.max(0, v)) : fallbackNext();
+    }
     return {
       next: next,
-      range: (rng && rng.range) ? function (a, b) { return rng.range(a, b); }
+      range: (rng && typeof rng.range === 'function')
+        ? function (a, b) {
+            var v = rng.range(a, b);
+            return typeof v === 'number' && isFinite(v)
+              ? clamp(v, Math.min(a, b), Math.max(a, b))
+              : a + next() * (b - a);
+          }
         : function (a, b) { return a + next() * (b - a); },
-      int: (rng && rng.int) ? function (a, b) { return rng.int(a, b); }
+      int: (rng && typeof rng.int === 'function')
+        ? function (a, b) {
+            var v = rng.int(a, b);
+            return typeof v === 'number' && isFinite(v)
+              ? clamp(Math.floor(v), a, b)
+              : a + Math.floor(next() * (b - a + 1));
+          }
         : function (a, b) { return a + Math.floor(next() * (b - a + 1)); },
-      pick: (rng && rng.pick) ? function (arr) { return rng.pick(arr); }
-        : function (arr) { return arr[Math.floor(next() * arr.length)]; },
-      chance: (rng && rng.chance) ? function (p) { return rng.chance(p); }
+      pick: function (arr) {
+        if (!arr || !arr.length) return undefined;
+        if (rng && typeof rng.pick === 'function') {
+          var v = rng.pick(arr);
+          if (arr.indexOf(v) >= 0) return v;
+        }
+        return arr[Math.floor(next() * arr.length)];
+      },
+      chance: (rng && typeof rng.chance === 'function')
+        ? function (p) { return !!rng.chance(p); }
         : function (p) { return next() < p; }
     };
   }
@@ -117,9 +153,14 @@
     }
     if (street == null) street = (y0 >= 9000) ? 2 : 1; // past 1st venue
     if (ease) base *= 0.5;
+    // NaN/Infinity difficulty or street must not leak into patterns
+    // (NaN d silently produced obstacle-free chunks; NaN street
+    // disabled the street-2 unlocks forever).
+    base = finite(base, 0.3);
+    street = clamp(Math.floor(finite(street, 1)), 1, 999);
     return {
       d: clamp(base, 0, 1),
-      street: Math.max(1, street | 0),
+      street: street,
       profile: profile,
       ease: ease,
       emphasis: emphasis,
@@ -148,16 +189,16 @@
   // ---------- entity factory ----------
   var localId = 1; // provisional ids; spawnAhead re-ids from state.nextId
   var KIND_STYLE = {
-    puddle:    { r: 44, w: 120, h: 56, color: '#3A86FF' },
+    puddle:    { r: 44, w: 120, h: 56, color: '#4361EE' },
     barricade: { r: 38, w: 100, h: 32, color: '#E4572E' },
     cow:       { r: 48, w: 112, h: 64, color: '#FFF3D6' },
     scooter:   { r: 34, w: 78, h: 42, color: '#E4572E' },
-    barrel:    { r: 30, w: 58, h: 58, color: '#B5651D' },
+    barrel:    { r: 30, w: 58, h: 58, color: '#B96A1B' },
     shifter:   { r: 38, w: 100, h: 32, color: '#E4572E' },
     garland:   { r: 20, w: 40, h: 40, color: '#FFB627' },
     chai:      { r: 20, w: 40, h: 40, color: '#0E7C7B' },
-    dj:        { r: 24, w: 52, h: 52, color: '#7B5EA7' },
-    shield:    { r: 20, w: 42, h: 42, color: '#2A9D8F' },
+    dj:        { r: 24, w: 52, h: 52, color: '#5A6B8A' },
+    shield:    { r: 20, w: 42, h: 42, color: '#0E7C7B' },
     djtruck:   { r: 64, w: 150, h: 190, color: '#7B2CBF' }
   };
   // Dancer types (v2). value/scale come from config DANCER_VALUES /
@@ -207,8 +248,10 @@
   var curD = 0.3; // effective difficulty of the chunk being built
   function dancer(x, y, rng, colorIdx, kind) {
     var pal = palette();
-    var c = (colorIdx != null) ? pal[colorIdx % pal.length]
-                               : pal[0]; // scripted: colour by index only
+    var ci = Math.floor(finite(colorIdx, 0));
+    var c = (colorIdx != null)
+      ? pal[((ci % pal.length) + pal.length) % pal.length]
+      : pal[0]; // scripted: colour by index only
     var k = kind || rollDancerKind(rng, curD);
     var e = ent('dancer', k, clamp(x, X_MIN, X_MAX), y, rng, c);
     e.scale = dancerScale(k); e.value = dancerValue(k);
@@ -238,8 +281,8 @@
   // Choice-gate pair (v2): steer through one side, only that side applies,
   // pair consumed. Halves cover 60..260 / 280..480 — the 20px centre seam
   // is the "neither" line, so picking a side is a real decision.
-  var GATE_KIND_COLOR = { dancers: '#FFB627', coins: '#FFD166',
-    magnet: '#EF476F', shield: '#2A9D8F' };
+  var GATE_KIND_COLOR = { dancers: '#FFB627', coins: '#E0AC69',
+    magnet: '#EF476F', shield: '#0E7C7B' };
   function gatePair(list, y, kindL, kindR, rng) {
     var pairId = 'gate-' + Math.round(y);
     [[160, kindL, -1], [380, kindR, 1]].forEach(function (g) {
@@ -344,10 +387,10 @@
     if (y < vy) return 'Deliver everyone to the venue!';
     if (y < vy + 800) return 'Shabash! Banked!';
     if (y < vy + 1250) return 'New street — fresh baraat!';
-    if (y < vy + 2200) return 'TAP to blast! Gather the cluster!';
+    if (y < vy + 2200) return 'Tap anywhere — dhol blast gathers dancers!';
     if (y < vy + 2650) return 'Blast pulls dancers in — nice!';
     if (y < vy + 3450) return 'Barricades shed dancers — find the gap!';
-    if (y < vy + 4150) return 'DJ zone! Dancers join faster!';
+    if (y < vy + 4150) return 'DJ truck! Dancers join from further away!';
     if (y < vy + 4850) return 'Choice gate ahead — pick a side!';
     if (y < vy + 5450) return 'Dancers or coins — your call!';
     if (y < vy + 6150) return 'Shield protects your baraat!';
@@ -715,6 +758,8 @@
 
   BR.makeChunk = function (rngIn, chunkIndex, y0, difficulty) {
     var rng = wrapRng(rngIn);
+    y0 = finite(y0, 0);
+    chunkIndex = Math.max(0, Math.floor(finite(chunkIndex, 0)));
     var ctx = normCtx(difficulty, y0);
     curD = ctx.d;
     var name = pickPattern(rng, chunkIndex || 0, ctx);
@@ -784,12 +829,27 @@
     return r;
   }
   BR.validateChunk = function (entities, y0, height) {
-    var obs = (entities || []).filter(function (e) {
+    // Garbage in must never certify fairness: non-array input, a
+    // non-finite origin, or an obstacle with non-finite coords all
+    // fail validation (makeChunk's repair then strips obstacles).
+    if (!Array.isArray(entities)) return false;
+    y0 = finite(y0, NaN);
+    if (!isFinite(y0)) return false;
+    var obs = entities.filter(function (e) {
       // djtruck is a non-blocking bass zone, never a wall.
-      return e.type === 'obstacle' && e.kind !== 'djtruck' && !e.taken;
+      return e && typeof e === 'object' && e.type === 'obstacle' &&
+        e.kind !== 'djtruck' && !e.taken;
     });
+    for (var oi = 0; oi < obs.length; oi++) {
+      var oe = obs[oi];
+      if (!isFinite(finite(oe.x, NaN)) || !isFinite(finite(oe.y, NaN)) ||
+          (oe.amp != null && !isFinite(finite(oe.amp, NaN))) ||
+          (oe.baseX != null && !isFinite(finite(oe.baseX, NaN)))) {
+        return false;
+      }
+    }
     if (!obs.length) return true;
-    var h = height || CHUNK_H;
+    var h = finite(height, 0) > 0 ? height : CHUNK_H;
     var cols = [], x;
     for (x = X_MIN; x <= X_MAX; x += 15) cols.push(x);
     var reach = cols.map(function () { return true; });
@@ -819,7 +879,8 @@
   // opening stretch stays capped gentle. Optional state applies the
   // profile density, per-street step and easeT easing on top.
   BR.spawnDifficulty = function (y, state) {
-    var base = Math.min(0.92, 0.20 + Math.max(0, y) / 52000);
+    y = Math.max(0, finite(y, 0)); // contract: always returns 0..1
+    var base = Math.min(0.92, 0.20 + y / 52000);
     var phase = ((y % 9000) + 9000) % 9000 / 9000;
     var d;
     if (phase < 0.30) d = base * 0.60;            // teach
@@ -840,11 +901,28 @@
   // ---------- spawnAhead ----------
   BR.spawnAhead = function (state) {
     if (!state || !state.player) return;
+    // A non-finite player y used to make the prune cutoff NaN and
+    // wipe every entity; bail out and leave the world untouched.
+    if (!isFinite(finite(state.player.y, NaN))) return;
     var rng = wrapRng(state.rng);
-    state.entities = state.entities || [];
-    if (state.nextId == null) state.nextId = 1;
-    if (state.chunkIndex == null) state.chunkIndex = 0;
-    if (state.spawnY == null) state.spawnY = state.player.y;
+    if (!Array.isArray(state.entities)) state.entities = [];
+    if (!isFinite(finite(state.nextId, NaN))) {
+      state.nextId = 1;
+      state.entities.forEach(function (e) {
+        if (e && isFinite(finite(e.id, NaN)) && e.id >= state.nextId) {
+          state.nextId = Math.floor(e.id) + 1;
+        }
+      });
+    }
+    if (!isFinite(finite(state.chunkIndex, NaN))) state.chunkIndex = 0;
+    // NaN cursors used to stick forever: no chunks, no venues, ever.
+    if (!isFinite(finite(state.spawnY, NaN))) {
+      state.spawnY = state.player.y;
+    }
+    if (state.nextVenueY != null &&
+        !isFinite(finite(state.nextVenueY, NaN))) {
+      state.nextVenueY = null; // rescheduled below / by tutorial seed
+    }
     var gap = venueGapRange();
     function rollGap() {
       // Legs stretch slightly on later streets (longer baraat, bigger
@@ -917,11 +995,12 @@
     // max(400, line*spacing+200) behind; ahead fill is capped at
     // player.y+1500, so entity count stays bounded (~one screen of
     // chunks either way) while follower collisions can actually fire.
-    var spacing = cfg().DANCER_SPACING || 34;
-    var lineLen = state.line ? state.line.length : 0;
+    var spacing = finite(cfg().DANCER_SPACING, 0) > 0
+      ? cfg().DANCER_SPACING : 34;
+    var lineLen = Array.isArray(state.line) ? state.line.length : 0;
     var cutoff = state.player.y - Math.max(400, lineLen * spacing + 200);
     state.entities = state.entities.filter(function (e) {
-      return !e.taken && e.y >= cutoff;
+      return e && typeof e === 'object' && !e.taken && e.y >= cutoff;
     });
   };
 

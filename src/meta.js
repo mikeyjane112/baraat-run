@@ -9,7 +9,15 @@ globalThis.BR = globalThis.BR || {};
   'use strict';
   var DAY = 86400000, IST = 5.5 * 3600000; // Asia/Kolkata = UTC+5:30, no DST
   function pad(n) { return (n < 10 ? '0' : '') + n; }
-  function num(v) { var n = Number(v); return isFinite(n) && n > 0 ? Math.floor(n) : 0; }
+  // Strict whole numbers, capped: wrong types ('42', true) and huge
+  // values sanitize to 0 / 1e9 instead of coercing into progress.
+  function num(v) {
+    return typeof v === 'number' && isFinite(v) && v > 0
+      ? Math.min(1e9, Math.floor(v)) : 0;
+  }
+  function str(v, fallback) {
+    return typeof v === 'string' && v ? v : fallback;
+  }
   function hash(str) { // FNV-1a + avalanche -> uint32, stable across runs
     var h = 0x811c9dc5;
     for (var i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193); }
@@ -41,11 +49,17 @@ globalThis.BR = globalThis.BR || {};
   };
 
   // One mission per day, deterministic. Metrics are runStats keys; targets
-  // are one-good-run sized (line cap 30, venue leg ~250m).
+  // are one-good-run sized (line cap 30, venue leg ~250m). Retuned
+  // Phase 7 vs a human-ish bot (50 runs, replan 0.35s + noise, blast
+  // ~1/10s): median at 90s was banked 52, distance 574m, maxLine 30,
+  // onBeats 7, venues 2, coins 145; at 120s banked 76, distance 843m,
+  // onBeats 9, venues 3, coins 219. Old distance/coins/onBeats targets
+  // needed a 2-2.5min run even on the easy roll. Easy now lands in a
+  // solid ~90s run, hard in a strong ~2min run.
   var MISSIONS = [ // [metric, text template, easy target, hard target]
-    ['banked', 'Bank % dancers at venues', 35, 55], ['distance', 'Run %m in one baraat', 700, 1000],
-    ['maxLine', 'Grow a line of % dancers', 15, 20], ['onBeats', 'Land % on-beat dhol blasts', 6, 10],
-    ['venues', 'Deliver your line to % venues', 2, 3], ['coins', 'Collect % coins', 150, 250]
+    ['banked', 'Bank % dancers at venues', 35, 65], ['distance', 'Run %m in one baraat', 600, 950],
+    ['maxLine', 'Grow a line of % dancers', 16, 24], ['onBeats', 'Land % on-beat dhol blasts', 4, 7],
+    ['venues', 'Deliver your line to % venues', 2, 3], ['coins', 'Collect % coins', 130, 240]
   ];
   BR.DAILY_MISSION_BONUS = 100;
   BR.dailyMission = function (dateKey) {
@@ -65,9 +79,11 @@ globalThis.BR = globalThis.BR || {};
     var d = save.daily, b = d.best;
     d.lastDate = validKey(d.lastDate); d.missionDate = validKey(d.missionDate);
     d.streak = num(d.streak); d.plays = num(d.plays);
-    d.freezeWeek = typeof d.freezeWeek === 'string' && /^\d{4}-W\d{2}$/.test(d.freezeWeek) ? d.freezeWeek : null;
-    d.best = b && typeof b === 'object' && validKey(b.dateKey)
-      ? { dateKey: b.dateKey, banked: num(b.banked), coins: num(b.coins), distance: num(b.distance) } : null;
+    d.freezeWeek = typeof d.freezeWeek === 'string' && /^\d{4}-W(0[1-9]|[1-4]\d|5[0-3])$/.test(d.freezeWeek) ? d.freezeWeek : null;
+    // Keep the best numbers even if only the date stamp is corrupt:
+    // dropping the whole best lost a legit daily record on heal.
+    d.best = b && typeof b === 'object'
+      ? { dateKey: validKey(b.dateKey), banked: num(b.banked), coins: num(b.coins), distance: num(b.distance) } : null;
     return d;
   }
   function copyBest(b) { return b ? { dateKey: b.dateKey, banked: b.banked, coins: b.coins, distance: b.distance } : null; }
@@ -98,7 +114,15 @@ globalThis.BR = globalThis.BR || {};
   // caller adds return.bonus to save.coins exactly once; save.coins is
   // never touched here.
   BR.recordDailyResult = function (save, result, dateKey) {
-    var key = validKey(dateKey) || BR.istDateKey(), d = ensureDaily(save), r = result || {};
+    var key = validKey(dateKey) || BR.istDateKey(), r = result || {};
+    // No real save = nowhere to stamp missionDate, so never return a
+    // bonus: a detached daily would re-mint it on every call.
+    if (!save || typeof save !== 'object') {
+      var m0 = BR.dailyMission(key);
+      return { streak: 0, freezeUsed: false, isBest: false, bonus: 0,
+        missionDone: false, mission: m0, dateKey: key, best: null };
+    }
+    var d = ensureDaily(save);
     var run = { banked: num(r.banked), coins: num(r.coins), distance: num(r.distance) }, b = d.best;
     d.plays += 1;
     var isBest = !b || run.banked > b.banked || (run.banked === b.banked &&
@@ -113,7 +137,10 @@ globalThis.BR = globalThis.BR || {};
     } // gap <= 0: same-day replay (or clock skew) — streak unchanged
     if (gap === null || gap > 0) d.lastDate = key;
     var mission = BR.dailyMission(key), bonus = 0;
-    if ((gap === null || gap >= 0) && d.missionDate !== key && num(r[mission.metric]) >= mission.target) {
+    // missionDate is the once-per-date-ever guard, so clock skew
+    // (gap < 0: lastDate in the future) must not make today's mission
+    // impossible to earn; each dateKey can still pay only once.
+    if (d.missionDate !== key && num(r[mission.metric]) >= mission.target) {
       bonus = mission.bonus; d.missionDate = key; // once per day, ever
     }
     return { streak: d.streak, freezeUsed: freezeUsed, isBest: isBest, bonus: bonus,
@@ -156,11 +183,16 @@ globalThis.BR = globalThis.BR || {};
   // Normalise runStats + save into card data. opts: {dateKey, daily,
   // character (id), city (id), tier, headline} — all optional overrides.
   BR.shareCardData = function (stats, save, opts) {
-    stats = stats || {}; save = save || {}; opts = opts || {};
-    var charId = opts.character || stats.character ||
-      (save.shop && save.shop.equipped && save.shop.equipped.character) || 'classic';
-    var cityId = opts.city || stats.city || save.city || 'mumbai';
-    var banked = num(stats.banked), maxLine = num(stats.maxLine), tier = opts.tier || stats.tier;
+    stats = stats && typeof stats === 'object' ? stats : {};
+    save = save && typeof save === 'object' ? save : {};
+    opts = opts && typeof opts === 'object' ? opts : {};
+    var charId = str(opts.character, null) || str(stats.character, null) ||
+      str(save.shop && save.shop.equipped && save.shop.equipped.character, null) ||
+      'classic';
+    var cityId = str(opts.city, null) || str(stats.city, null) ||
+      str(save.city, null) || 'mumbai';
+    var banked = num(stats.banked), maxLine = num(stats.maxLine);
+    var tier = str(opts.tier, null) || str(stats.tier, null);
     if (!tier) { // derive from line size via config tier thresholds
       var tiers = (BR.CONFIG && BR.CONFIG.TIERS) || []; tier = 'Warm-up';
       for (var i = 0; i < tiers.length; i++) if (maxLine >= tiers[i].minScore) tier = tiers[i].name;
@@ -172,7 +204,7 @@ globalThis.BR = globalThis.BR || {};
       city: nameOf(BR.CITIES, cityId, 'Mumbai'),
       dateKey: validKey(opts.dateKey) || BR.istDateKey(),
       daily: opts.daily === true || stats.daily === true,
-      headline: opts.headline || (banked >= 80 ? 'The whole mohalla showed up!'
+      headline: str(opts.headline, null) || (banked >= 80 ? 'The whole mohalla showed up!'
         : banked >= 50 ? 'Full baraat energy!' : banked >= 30 ? 'The street was dancing!'
         : banked >= 15 ? 'A proper little procession.' : 'Every baraat starts somewhere.')
     };
@@ -180,11 +212,12 @@ globalThis.BR = globalThis.BR || {};
   function commas(n) { return String(num(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
   BR.shareText = function (data) {
     var d = data && typeof data === 'object' ? data : BR.shareCardData(null, null, null);
+    var dateKey = validKey(d.dateKey);
     return 'I banked ' + commas(d.banked) + ' dancers in Baraat Run' +
-      (d.daily ? ' (Daily Baraat, ' + d.dateKey + ')' : '') + '!\n' +
+      (d.daily ? ' (Daily Baraat' + (dateKey ? ', ' + dateKey : '') + ')' : '') + '!\n' +
       commas(d.distance) + 'm run · best line ' + commas(d.maxLine) + ' · ' + commas(d.coins) +
-      ' coins · ' + (d.tier || 'Warm-up') + ' tier\nLeading the baraat as ' +
-      (d.character || 'Classic Dhol Player') + ' in ' + (d.city || 'Mumbai') +
+      ' coins · ' + str(d.tier, 'Warm-up') + ' tier\nLeading the baraat as ' +
+      str(d.character, 'Classic Dhol Player') + ' in ' + str(d.city, 'Mumbai') +
       '.\nCan you beat my baraat?';
   };
   var MONTHS = 'JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC'.split(' ');
@@ -196,12 +229,29 @@ globalThis.BR = globalThis.BR || {};
   // Plain canvas calls only, deterministic decoration, no emoji/assets.
   // Returns false only if ctx is unusable.
   BR.drawShareCard = function (ctx, W, H, data) {
-    if (!ctx || typeof ctx.fillRect !== 'function' || typeof ctx.fillText !== 'function') return false;
-    var d = data && typeof data === 'object' ? data : BR.shareCardData(null, null, null);
+    // Every canvas method used below must exist, else return false
+    // instead of throwing halfway through the card.
+    var methods = ['save', 'restore', 'beginPath', 'closePath', 'moveTo',
+      'lineTo', 'quadraticCurveTo', 'arc', 'fill', 'stroke', 'fillRect',
+      'fillText'];
+    if (!ctx || methods.some(function (m) {
+      return typeof ctx[m] !== 'function';
+    })) return false;
+    var raw = data && typeof data === 'object' ? data : {};
+    var d = {
+      banked: num(raw.banked), coins: num(raw.coins),
+      distance: num(raw.distance), maxLine: num(raw.maxLine),
+      tier: str(raw.tier, 'Warm-up'),
+      character: str(raw.character, 'Classic Dhol Player'),
+      city: str(raw.city, 'Mumbai'),
+      dateKey: validKey(raw.dateKey) || BR.istDateKey(),
+      daily: raw.daily === true,
+      headline: str(raw.headline, 'Every baraat starts somewhere.')
+    };
     W = num(W) || 1080; H = num(H) || 1350;
     var C = (BR.CONFIG && BR.CONFIG.COLORS) || {}, pal = (BR.CONFIG && BR.CONFIG.PALETTE) || ['#FFB627', '#0E7C7B', '#EF476F'];
     var indigo = C.indigo || '#1D3557', cream = C.cream || '#FFF3D6', marigold = C.marigold || '#FFB627',
-      teal = C.teal || '#0E7C7B', pink = C.pink || '#EF476F', green = C.green || '#2A9D8F', ink = C.ink || '#22223B';
+      teal = C.teal || '#0E7C7B', pink = C.pink || '#EF476F', green = C.green || '#0E7C7B', ink = C.ink || '#272C47';
     var s = Math.min(W / 1080, H / 1350), ox = (W - 1080 * s) / 2, oy = (H - 1350 * s) / 2;
     function X(x) { return ox + x * s; } function Y(y) { return oy + y * s; }
     function font(w, px) { ctx.font = w + ' ' + Math.round(px * s) + 'px system-ui, Arial, sans-serif'; }

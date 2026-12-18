@@ -14,7 +14,7 @@ code; the dhol groove is a real recording embedded in the file (below).
 ## Play it
 
 Open **`dist/index.html`** in any browser — phone or desktop. Single
-self-contained file (~362KB), works offline and from `file://`, shareable
+self-contained file (~374KB), works offline and from `file://`, shareable
 as-is (e.g. WhatsApp).
 
 ## Controls
@@ -25,6 +25,8 @@ as-is (e.g. WhatsApp).
   Tap **on the beat** for ON BEAT bonus coins and faster cooldown.
 - **Pause button / Esc / P** — pause menu: Resume, Restart, How to Play,
   Sound, **Exit to Menu**. Tab-hide auto-pauses. M = mute, H = how to play.
+- **Settings** (home/pause strip): Buzz (haptics, V), Less motion (R),
+  Big text (T) — persisted; reduced motion also honours your OS setting.
 
 ## How a run works
 
@@ -106,7 +108,7 @@ fully muted.
 
 ```sh
 node tools/build.js          # concat src/ -> dist/index.html (fails if >450KB or external refs)
-node --test 'test/*.test.js' # 169 tests incl. 10,000-chunk fairness fuzz + shop + v3 meta + dhol sample
+node --test 'test/*.test.js' # 215 tests incl. 10,000-chunk fairness fuzz + shop + v3 meta + dhol sample
 ```
 
 Source: `src/config|rng|collide|save|meta|spawn|logic|particles|dholloop|audio|render|main.js`
@@ -155,3 +157,12 @@ fps and dhol mix on a real phone — Pratik's playtest is the gate.
 2. Enable GitHub Pages (steps above) for a shareable link + PWA install.
 3. Shoot Reel 1 from `docs/REEL-KIT.md`; share-card loop does the rest.
 4. Capacitor wrapper for Play Store when ready — follow `final.md` end to end.
+
+## Phase 7 polish (2026-12-18)
+
+Balance retune (mood clock has teeth; Baraat median run ~90-150s for a
+competent player), palette consolidated to 32 tokens, all tap targets
+>=44px on a 390px phone, canvas ops/frame cut ~25% (menu/shop render at
+30fps when idle, adaptive DPR + particle budget on slow devices),
+haptics + accessibility settings, 14 save/meta/spawn bugs fixed under
+fuzz (1,500 state sequences, 4,000 save mutations). 215 tests.

@@ -25,10 +25,12 @@ globalThis.BR = globalThis.BR || {};
     //   t<=SPEED_GENTLE_T : SPEED0 + span*GENTLE_FRAC*(t/GENTLE_T)^2
     //   then ease to SPEED_MAX at SPEED_RAMP_T.
     SPEED0: 250,
-    SPEED_MAX: 460, // v1: 380
+    SPEED_MAX: 515, // v1: 380, v2: 460 — Phase 7 bot sims: competent
+    // steering was near-immortal at 460 (0-1 hits/400s); 515 + the
+    // mood clock below put a good Baraat run at ~2 minutes.
     SPEED_RAMP_PX: 45000, // v1: 100000 (kept for compat; curve is time-based)
     SPEED_GENTLE_T: 30, // first ~30s stay gentle (tutorial: 60s grace)
-    SPEED_RAMP_T: 120, // full speed by ~2min of curve time
+    SPEED_RAMP_T: 100, // full speed by ~100s of curve time (was 120)
     SPEED_GENTLE_FRAC: 0.12, // only 12% of the span during the gentle part
     STREET_SPEED_STEP: 8, // +px/s per street after the first...
     STREET_SPEED_CAP: 40, // full-rate cap (reached street 6)...
@@ -39,20 +41,30 @@ globalThis.BR = globalThis.BR || {};
     // curve-time factor in logic (gentle early, ~1.95/s late on baraat).
     // A 35-45s venue leg at speed costs ~55-75 mood before join bonuses,
     // so banking/chai/blast coins matter, but a clean leg never starves.
-    MOOD_DRAIN: 2.05, // anti-snowball pass: was 1.65, join mood no longer pins 100
-    MOOD_GENTLE_MULT: 0.72, // curve t < 30
-    MOOD_MID_MULT: 0.95, // curve t < 60
-    MOOD_LATE_MULT: 1.08, // curve t < 90
-    MOOD_MAX_MULT: 1.18, // curve t >= 90
-    STREET_MOOD_STEP: 0.06, // +6% drain per street...
-    STREET_MOOD_CAP: 0.36, // full-rate cap (reached street 7)...
-    STREET_MOOD_STEP_LATE: 0.02, // ...then +2%/street forever
+    // Phase 7: mood is THE clock and it never bound — a steering bot
+    // ran 400s+ because a venue leg cost ~70 of the 100 refill.
+    // 3.35 base + steeper street steps (soft early curve mults):
+    // street 1-2 legs are safe,
+    // street 3+ a leg costs ~100-135, so chai/joins/blast-gathering
+    // (player agency) decide whether you reach the next venue.
+    MOOD_DRAIN: 3.35, // was 2.05 (anti-snowball), 1.65 before that
+    MOOD_GENTLE_MULT: 0.5, // curve t < 30 (opening stays forgiving)
+    MOOD_MID_MULT: 0.78, // curve t < 60
+    MOOD_LATE_MULT: 1.12, // curve t < 90
+    MOOD_MAX_MULT: 1.25, // curve t >= 90
+    STREET_MOOD_STEP: 0.11, // +11% drain per street...
+    STREET_MOOD_CAP: 0.66, // full-rate cap (reached street 7)...
+    STREET_MOOD_STEP_LATE: 0.035, // ...then +3.5%/street forever
     JOIN_MOOD: 1,
     CHAI_MOOD: 35,
-    HIT_MOOD: 8, // head hits sting mood too (no-dodge tax)
+    HIT_MOOD: 10, // head hits sting mood too (no-dodge tax; was 8)
 
     // Venue gate spacing in world px. At v2 speeds a leg is ~30-45s.
-    VENUE_GAP: [11250, 15000],
+    VENUE_GAP: [12500, 16250], // Phase 7: was [11250,15000]; longer
+    // legs make the mood clock + banking rhythm bite (tutorial's
+    // scripted first venue at SPEED0*35 is unaffected)
+    FIRST_VENUE_FRAC: 0.78, // first leg of a normal run is shorter:
+    // first bank lands ~38s in (the hook), full legs after that
 
     // Conga line. LINE_CAP is a hard effective cap: joins past it
     // convert to OVERFLOW_COINS instead of growing the line, so a
@@ -108,13 +120,28 @@ globalThis.BR = globalThis.BR || {};
     DJ_JOIN_R: 72, // join radius while DJ zone is active
     MAGNET_R: 138, // join radius while garland magnet is active
     PICKUP_R: 44,
-    NEAR_BAND: 50, // v1: 58 — slightly narrower safety, near-miss still fair
+    NEAR_BAND: 80, // Phase 7: was 50. Threading a late puddle-pair
+    // gap dead-centre puts you ~122px from a puddle centre; the
+    // shrunk hitbox (r*0.62) + HEAD_R is only ~43px, so clearance
+    // reads ~79px and at band 50 that clean thread earned NO
+    // near-miss (felt unrewarded/invisible) even though the visual
+    // gap to the splash art is ~30px. 80 makes gap-threading read;
+    // cruising the far side of the street still earns nothing.
 
     // Steering feel: drag is eased toward targetX, keys steer directly.
-    STEER_SPEED: 450, // px/s at full key steer
-    DRAG_MAX_SPEED: 640, // px/s cap while chasing a drag target
-    DRAG_GAIN: 11, // 1/s proportional gain toward targetX
+    // Phase 7 audit: 640px/s drag crossed the 400px street in 0.63s
+    // vs >=420px obstacle-row spacing — dodging was free. 560 still
+    // crosses in ~0.75s (responsive, no ice rink) but a late read at
+    // top speed now costs something. STEER_EASE stays snappy: the
+    // head reaches ~90% of desired velocity in ~0.16s.
+    STEER_SPEED: 420, // px/s at full key steer (was 450)
+    DRAG_MAX_SPEED: 560, // px/s cap while chasing a drag target (was 640)
+    DRAG_GAIN: 10, // 1/s proportional gain toward targetX (was 11)
     STEER_EASE: 14, // 1/s velocity easing (no snapping, no ice rink)
+    DRAG_DEADZONE: 3, // px: ignore sub-3px drag jitter (was hard-coded 2)
+    STEER_DEADZONE: 0.08, // analog steer below this is rest (was 0.01)
+    STEER_CURVE: 1.25, // analog shaping: sign*|s|^curve, fine low-end
+    // control, full speed still at full tilt; digital keys unaffected
 
     // Dhol blast (v2 verb): tap / Space / blast button. Shockwave pulls
     // dancers in radius into the line and clears soft hazards; hard
@@ -154,9 +181,12 @@ globalThis.BR = globalThis.BR || {};
     // spawn density / dancers shed per head hit. 'baraat' is the new
     // harder default curve; chill is the v1-ish comfort setting.
     DIFFICULTIES: {
-      chill:   { name: 'chill',   label: 'Chill',   speed: 0.85, mood: 0.8,  density: 0.8,  shed: 0.8 },
-      baraat:  { name: 'baraat',  label: 'Baraat',  speed: 1,    mood: 1,    density: 1,    shed: 1 },
-      dhamaka: { name: 'dhamaka', label: 'Dhamaka', speed: 1.15, mood: 1.25, density: 1.25, shed: 1.25 }
+      // Phase 7: profiles spread wider around the new mood clock —
+      // Chill's mood 0.64 keeps legs comfortably refillable, Dhamaka
+      // mood 1.32 + density 1.35 bites from street 2.
+      chill:   { name: 'chill',   label: 'Chill',   speed: 0.85, mood: 0.64, density: 0.8,  shed: 0.8 },
+      baraat:  { name: 'baraat',  label: 'Baraat',  speed: 1,    mood: 1,    density: 1.05, shed: 1 },
+      dhamaka: { name: 'dhamaka', label: 'Dhamaka', speed: 1.18, mood: 1.32, density: 1.35, shed: 1.25 }
     },
     DEFAULT_DIFFICULTY: 'baraat',
     STREET_DENSITY_STEP: 0.07, // spawn density +7% per street (cap below)
@@ -202,6 +232,39 @@ globalThis.BR = globalThis.BR || {};
     TUTORIAL_CURVE_OFFSET: 30, // tutorial runs the hard curve 30s late,
     // so the speed/mood ramp starts smoothly as grace ends at 60s.
 
+    // ---------- feedback feel tiers (Phase 7) ----------
+    // logic stamps every event with `feel` from this table (see
+    // BR.feelFor in logic.js): main/render read trauma (0..1, shake
+    // amplitude ~ trauma^2, decay ~1.6/s) and hitStopMs (freeze/slow
+    // the sim that long, real-time) instead of hard-coding their own
+    // numbers per event type. Tiers stay proportional: routine joins
+    // never freeze the game, only hit/bank/blast/over do, all under
+    // the ~150ms input-blocking ceiling. Haptics are NOT here: main
+    // owns BR.hapticPattern (join/bank/hit/blast/onbeat) — one source.
+    // `popMs` is the suggested scale-pop / floater emphasis window.
+    FEEL: {
+      join:     { tier: 'small',  trauma: 0.12, hitStopMs: 0,   popMs: 180 },
+      nearmiss: { tier: 'small',  trauma: 0.16, hitStopMs: 0,   popMs: 220 },
+      wah:      { tier: 'small',  trauma: 0.18, hitStopMs: 0,   popMs: 260 },
+      pickup:   { tier: 'small',  trauma: 0.14, hitStopMs: 0,   popMs: 220 },
+      coin:     { tier: 'small',  trauma: 0.08, hitStopMs: 0,   popMs: 160 },
+      combo:    { tier: 'small',  trauma: 0.06, hitStopMs: 0,   popMs: 160 },
+      gate:     { tier: 'medium', trauma: 0.32, hitStopMs: 35,  popMs: 300 },
+      blast:    { tier: 'medium', trauma: 0.38, hitStopMs: 45,  popMs: 320 },
+      onbeat:   { tier: 'medium', trauma: 0.30, hitStopMs: 30,  popMs: 300 },
+      shield:   { tier: 'medium', trauma: 0.35, hitStopMs: 40,  popMs: 320 },
+      shed:     { tier: 'medium', trauma: 0.42, hitStopMs: 50,  popMs: 320 },
+      tier:     { tier: 'medium', trauma: 0.45, hitStopMs: 0,   popMs: 420 },
+      revive:   { tier: 'medium', trauma: 0.45, hitStopMs: 0,   popMs: 450 },
+      bank:     { tier: 'large',  trauma: 0.50, hitStopMs: 60,  popMs: 500 },
+      venue:    { tier: 'large',  trauma: 0.40, hitStopMs: 0,   popMs: 450 },
+      street:   { tier: 'small',  trauma: 0.10, hitStopMs: 0,   popMs: 300 },
+      hit:      { tier: 'large',  trauma: 0.75, hitStopMs: 90,  popMs: 380 },
+      over:     { tier: 'large',  trauma: 0.90, hitStopMs: 120, popMs: 600 }
+      // bank with amount>=15 escalates in BR.feelFor (trauma 0.62,
+      // hitStopMs 75) — mirrors main's big-bank celebration + haptics.
+    },
+
     // Bazaar Pop palette. Chilli is hazard-only, marigold is reward.
     COLORS: {
       marigold: '#FFB627',
@@ -210,17 +273,17 @@ globalThis.BR = globalThis.BR || {};
       teal: '#0E7C7B',
       indigo: '#1D3557',
       pink: '#EF476F',
-      green: '#2A9D8F',
+      green: '#0E7C7B',
       purple: '#7B2CBF',
       sky: '#4CC9F0',
       rose: '#FF8FA3',
       royal: '#4361EE',
-      ink: '#22223B',
-      street: '#F4E3C1',
-      streetEdge: '#E8CF9F'
+      ink: '#272C47',
+      street: '#FFE9A8',
+      streetEdge: '#E9D6AC'
     },
     // Dancer outfit colours (never chilli — that reads as danger).
-    PALETTE: ['#FFB627', '#0E7C7B', '#EF476F', '#7B2CBF', '#4CC9F0', '#2A9D8F', '#FF8FA3', '#4361EE']
+    PALETTE: ['#FFB627', '#0E7C7B', '#EF476F', '#7B2CBF', '#4CC9F0', '#0E7C7B', '#FF8FA3', '#4361EE']
   };
 
   // ---------- shop catalogue (coins only, NO real money / ads) ----------
@@ -348,24 +411,24 @@ globalThis.BR = globalThis.BR || {};
   BR.CITIES = [
     { id: 'mumbai', name: 'Mumbai', unlockBanked: 0, emphasis: 'scooter',
       signs: ['CHAI', 'VADA PAV', 'LOCAL', 'BANDRA', 'JUHU'],
-      sky: '#4CC9F0', accent: '#FFB627', building: '#F4A261',
-      palette: { sky: '#4CC9F0', accent: '#FFB627', building: '#F4A261', building2: '#E76F51', street: '#F4E3C1' } },
+      sky: '#4CC9F0', accent: '#FFB627', building: '#E0AC69',
+      palette: { sky: '#4CC9F0', accent: '#FFB627', building: '#E0AC69', building2: '#F2762E', street: '#FFE9A8' } },
     { id: 'delhi', name: 'Delhi', unlockBanked: 100, emphasis: 'barricade',
       signs: ['CHAAT', 'METRO', 'PARANTHE', 'DILLI', 'CONNAUGHT'],
-      sky: '#FFD166', accent: '#E4572E', building: '#C1666B',
-      palette: { sky: '#FFD166', accent: '#E4572E', building: '#C1666B', building2: '#8D5A5A', street: '#F1DCC4' } },
+      sky: '#E0AC69', accent: '#E4572E', building: '#C68642',
+      palette: { sky: '#E0AC69', accent: '#E4572E', building: '#C68642', building2: '#8D5524', street: '#E9D6AC' } },
     { id: 'jaipur', name: 'Jaipur', unlockBanked: 250, emphasis: 'cow',
       signs: ['LASSI', 'HAWA MAHAL', 'JOHARI', 'PINK CITY', 'KACHORI'],
-      sky: '#FFAFCC', accent: '#EF476F', building: '#E5989B',
-      palette: { sky: '#FFAFCC', accent: '#EF476F', building: '#E5989B', building2: '#B56576', street: '#F7E1D7' } },
+      sky: '#FF8FA3', accent: '#EF476F', building: '#FF8FA3',
+      palette: { sky: '#FF8FA3', accent: '#EF476F', building: '#FF8FA3', building2: '#A07E8E', street: '#FFF3D6' } },
     { id: 'kolkata', name: 'Kolkata', unlockBanked: 500, emphasis: 'puddle',
       signs: ['ROSOGOLLA', 'TRAM', 'HOWRAH', 'MISHTI', 'PARK ST'],
-      sky: '#90E0C5', accent: '#0E7C7B', building: '#D9AE5F',
-      palette: { sky: '#90E0C5', accent: '#0E7C7B', building: '#D9AE5F', building2: '#9C7A3C', street: '#EDE0C8' } },
+      sky: '#7FE3D4', accent: '#0E7C7B', building: '#E0AC69',
+      palette: { sky: '#7FE3D4', accent: '#0E7C7B', building: '#E0AC69', building2: '#9A5B23', street: '#E9D6AC' } },
     { id: 'bengaluru', name: 'Bengaluru', unlockBanked: 900, emphasis: 'shifter',
       signs: ['FILTER COFFEE', 'IDLI', 'MG ROAD', 'METRO', 'DOSA'],
-      sky: '#A7C957', accent: '#386641', building: '#BCB8B1',
-      palette: { sky: '#A7C957', accent: '#386641', building: '#BCB8B1', building2: '#6A994E', street: '#EFE6D5' } }
+      sky: '#CDAE7C', accent: '#474D68', building: '#CDAE7C',
+      palette: { sky: '#CDAE7C', accent: '#474D68', building: '#CDAE7C', building2: '#2E9E5B', street: '#FFF3D6' } }
   ];
 
   // ---------- achievements (v3) ----------

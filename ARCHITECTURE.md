@@ -195,3 +195,19 @@ switches synth core strokes off while the sample plays (layers stay,
 -3dB), and layers one-shots on bank/venue (dha), blast (dagga),
 join/wah (tilli). ONBEAT_WINDOW 0.18 (~+-65ms at 162bpm matra).
 Dist ~362KB single offline file (gate 450KB), sw cache baraat-run-v4.
+
+## Phase 7 — polish (2026-12-18)
+
+Feel: config/logic balance (SPEED_MAX 515, MOOD_DRAIN 3.35, steering
+dead-zones + analog curve, NEAR_BAND 80, event.feel trauma/hit-stop
+consumed by main, cameraLookahead helper). Visual: 32 palette tokens
+across all src (was 146 distinct hexes), tap targets >=62 logical px,
+hazard chevrons vs reward stars, hudScale big-text. Perf: particles
+batched/culled/tiered, render flower/scatter batching + fitFont cache +
+roundRect, idle 30fps, adaptive DPR/particle budget; ops/frame menu
+4648->3478, play30 4972->3911, shop 7919->6185 (profiler:
+tools/profile-ops.js). QA: state/save fuzz, 14 bugs fixed, daily
+targets retuned to post-balance bot medians. A11y: haptics, settings
+strip (Buzz/Less motion/Big text, save.haptics/largeHud), input
+latency (cached rect, coalesced pointermove), aria/live region.
+Dist ~374KB, 215 tests, fairness fuzz 10,000/10,000.

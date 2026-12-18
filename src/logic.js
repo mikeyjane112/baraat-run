@@ -17,14 +17,44 @@ globalThis.BR = globalThis.BR || {};
   function clamp(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v); }
   function isNum(v) { return typeof v === 'number' && isFinite(v); }
 
+  // Feedback feel tier for an event type (CONFIG.FEEL): main/render
+  // read event.feel.trauma / hitStopMs / popMs instead of hard-coding
+  // shake + freeze per type. Returns a fresh object (callers may
+  // scale by reduced-motion settings); unknown types get a neutral
+  // small tier so consumers never need a null check. Big banks
+  // (amount>=15, same threshold as main's celebration/haptics)
+  // escalate. Haptic patterns stay main-owned (BR.hapticPattern).
+  BR.feelFor = function (type, amount) {
+    var table = C().FEEL || {};
+    var f = table[type] ||
+      { tier: 'small', trauma: 0, hitStopMs: 0, popMs: 0 };
+    var out = {
+      tier: f.tier, trauma: f.trauma,
+      hitStopMs: f.hitStopMs, popMs: f.popMs
+    };
+    if (type === 'bank' && isNum(amount) && amount >= 15) {
+      out.trauma = 0.62;
+      out.hitStopMs = 75;
+    }
+    if (type === 'hit' && isNum(amount) && amount <= 0) {
+      // Shield-absorbed / empty-line hit: still reads, less violent.
+      out.trauma = 0.45;
+      out.hitStopMs = 50;
+    }
+    return out;
+  };
+
   function pushEvent(state, type, x, y, text, amount) {
-    state.events.push({
+    var ev = {
       type: type,
       x: isNum(x) ? x : state.player.x,
       y: isNum(y) ? y : state.player.y,
       text: text || '',
-      amount: isNum(amount) ? amount : 0
-    });
+      amount: isNum(amount) ? amount : 0,
+      feel: BR.feelFor(type, amount)
+    };
+    state.events.push(ev);
+    return ev;
   }
 
   // ---------- ghost dancers ----------
@@ -437,6 +467,28 @@ globalThis.BR = globalThis.BR || {};
     return { x: x, y: C().PLAYER_SCREEN_Y - (y - py) };
   };
 
+  // Camera lookahead suggestion for render (logic owns no camera;
+  // PLAYER_SCREEN_Y is fixed). At top speed the street ahead is the
+  // scarce resource, so render may draw the head lower on screen
+  // (screenY = PLAYER_SCREEN_Y + y, +0 at SPEED0 easing to +45 at
+  // SPEED_MAX) and lean the world slightly against lateral velocity
+  // (translate by x, capped +-24px) so steering reads as travel.
+  // Pure + bounded; render should ease toward these, not snap, and
+  // scale both by its reduced-motion setting. Zero in ready/menu
+  // speeds (player.speed is SPEED0 there).
+  BR.cameraLookahead = function (state) {
+    var cfg = C();
+    var p = (state && state.player) || {};
+    var speed = isNum(p.speed) ? p.speed : cfg.SPEED0;
+    var span = Math.max(1, cfg.SPEED_MAX - cfg.SPEED0);
+    var frac = clamp((speed - cfg.SPEED0) / span, 0, 1);
+    var vx = state && isNum(state._vx) ? state._vx : 0;
+    return {
+      y: Math.round(45 * frac * frac), // ease-in: only fast = far
+      x: Math.round(clamp(-vx * 0.045, -24, 24)) || 0 // no -0
+    };
+  };
+
   BR.lineMultiplier = function (state) {
     var n = state && state.line ? state.line.length : 0;
     return Math.min(C().MULT_CAP, 1 + Math.floor(n / 5));
@@ -526,7 +578,7 @@ globalThis.BR = globalThis.BR || {};
     if (t < 16) return 'Collect the dancers!';
     if (t < 26) return 'Puddles scatter your line!';
     if (t < 40) return 'Deliver them to the venue!';
-    if (t < 52) return 'Tap on the beat — DHOL BLAST!';
+    if (t < 52) return 'Tap anywhere on the beat — DHOL BLAST!';
     if (t < 60) return 'Find the gap in the barricade!';
     return null;
   }
@@ -536,9 +588,9 @@ globalThis.BR = globalThis.BR || {};
     if (isGrace(state)) {
       // Teach the blast right after the first bank (~35s): it overrides
       // the spawn coach for a few seconds, grace still protects the run.
-      if (state._blastCoachUntil > state.time &&
+      if (state.time >= (state._blastCoachFrom || 0) && state._blastCoachUntil > state.time &&
           state.stats.blasts === 0) {
-        text = 'Tap on the beat — DHOL BLAST!';
+        text = 'Tap anywhere on the beat — DHOL BLAST!';
       } else if (typeof BR.tutorialCoach === 'function') {
         text = BR.tutorialCoach(state) || null;
       } else {
@@ -611,7 +663,10 @@ globalThis.BR = globalThis.BR || {};
       }
     } else {
       state.spawnY = 420; // a breath before the first chunk
-      state.nextVenueY = state.rng.range(C().VENUE_GAP[0], C().VENUE_GAP[1]);
+      // Shorter first leg (FIRST_VENUE_FRAC): first bank ~38s in,
+      // before the mood clock starts to bite on street 2+.
+      state.nextVenueY = state.rng.range(C().VENUE_GAP[0], C().VENUE_GAP[1]) *
+        (C().FIRST_VENUE_FRAC || 1);
     }
 
     if (typeof BR.spawnAhead === 'function') BR.spawnAhead(state);
@@ -1052,7 +1107,7 @@ globalThis.BR = globalThis.BR || {};
     state._tierLevel = BR.comboTier(state).level;
     // Teach the blast after the first tutorial bank.
     if (state.tutorial.active && p.venues === 1 && state.stats.blasts === 0) {
-      state._blastCoachUntil = state.time + 8;
+      state._blastCoachFrom = state.time + 2; state._blastCoachUntil = state.time + 10;
     }
     // Logic owns nextVenueY; spawn places the gate there. If spawn has
     // already advanced it past this venue, keep spawn's value.
@@ -1291,7 +1346,13 @@ globalThis.BR = globalThis.BR || {};
           }
           addCombo(state, 1, e.x, e.y);
           p.coins += Math.min(p.combo, cfg.NEAR_COIN_CAP || 4);
-          pushEvent(state, 'nearmiss', e.x, e.y, '', p.combo);
+          // clearance = px between the head hitbox edge and the
+          // hazard edge (0 = grazed it): render/main can scale the
+          // WAH emphasis so a true graze reads bigger than a
+          // comfortable thread. kind lets audio/UI name the hazard.
+          var nmEv = pushEvent(state, 'nearmiss', e.x, e.y, '', p.combo);
+          nmEv.clearance = Math.round(lateral - hitDist);
+          nmEv.kind = e.kind;
           if (p.combo >= 2) {
             pushEvent(state, 'wah', p.x, p.y, 'WAH! x' + p.combo, p.combo);
           }
@@ -1356,11 +1417,15 @@ globalThis.BR = globalThis.BR || {};
     // move instead of snapping or skating.
     var steer = isNum(input.steer) ? clamp(input.steer, -1, 1) : 0;
     var desiredVx = 0;
-    if (Math.abs(steer) > 0.01) {
-      desiredVx = steer * cfg.STEER_SPEED;
+    if (Math.abs(steer) > (cfg.STEER_DEADZONE || 0.08)) {
+      // Analog curve: fine control low, full speed at full tilt.
+      // Digital keys (|steer|=1) are unchanged.
+      var shaped = Math.sign(steer) *
+        Math.pow(Math.abs(steer), cfg.STEER_CURVE || 1.25);
+      desiredVx = shaped * cfg.STEER_SPEED;
     } else if (isNum(input.targetX)) {
       var dxT = clamp(input.targetX, cfg.PLAYER_X_MIN, cfg.PLAYER_X_MAX) - p.x;
-      desiredVx = Math.abs(dxT) < 2
+      desiredVx = Math.abs(dxT) < (cfg.DRAG_DEADZONE || 3)
         ? 0
         : clamp(dxT * cfg.DRAG_GAIN, -cfg.DRAG_MAX_SPEED, cfg.DRAG_MAX_SPEED);
     }

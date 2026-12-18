@@ -9,7 +9,7 @@ globalThis.BR = globalThis.BR || {};
    blast+onbeat, wah+nearmiss each make ONE sound / bounded bursts,
    not one per event. venue/street/coin are visual-only inside a bank. */
 globalThis.BR.coalesceEvents = function (evs) {
-  evs = evs || [];
+  evs = Array.isArray(evs) ? evs.filter(function (e) { return e && e.type; }) : [];
   var has = function (t) { return evs.some(function (e) { return e.type === t; }); };
   var bankCluster = has('bank') || has('venue');
   var groups = [], byKey = {};
@@ -53,10 +53,13 @@ globalThis.BR.shouldCreditRun = function (mode, alreadyCredited, stats) {
    player committed to the beat), not pointerup: a press on the beat
    released 60-200ms later is still on-beat, matching the immediate
    DHOL button / Space. Returns the captured phase for a tap
-   (<250ms, <12px move), null for a drag/long press. Unknown phase
-   stays 0.5 = safely off-beat. */
+   (<250ms, <14 logical px move), null for a drag/long press. 14px
+   (was 12) forgives thumb jitter/tremor on small screens, where
+   12 logical px can be under 8 CSS px; a real steer drag travels
+   far more, and 14px of steer at 1.15 gain is negligible. Unknown
+   phase stays 0.5 = safely off-beat. */
 globalThis.BR.tapBeatPhase = function (captured, moved, durationMs) {
-  if (!(durationMs < 250) || !(moved < 12)) return null;
+  if (!(durationMs < 250) || !(moved < 14)) return null;
   if (!isFinite(captured)) return 0.5;
   return ((captured % 1) + 1) % 1;
 };
@@ -82,6 +85,7 @@ globalThis.BR.lastResultsFor = function (prevBest, stats, res) {
 /* Toast queue: only the first 3 age (render draws 3); the rest wait
    their turn instead of expiring unseen behind a trophy burst. */
 globalThis.BR.ageToasts = function (toasts, dt) {
+  if (!Array.isArray(toasts)) return [];
   for (var i = toasts.length - 1; i >= 0; i--) {
     if (i < 3) toasts[i].t += dt;
     if (toasts[i].t > 4.2) toasts.splice(i, 1);
@@ -102,6 +106,93 @@ globalThis.BR.nextDifficulty = function (cur) {
   var order = ['chill', 'baraat', 'dhamaka'], i = order.indexOf(cur);
   return i < 0 ? 'baraat' : order[(i + 1) % order.length];
 };
+/* Plain-words difficulty meaning, announced/floated on every change:
+   the home pill names the levels but never says what changes. */
+globalThis.BR.difficultyBlurb = function (name) {
+  if (name === 'chill') return 'CHILL — slower street, gentler hits';
+  if (name === 'dhamaka') return 'DHAMAKA — faster street, harder hits';
+  return 'BARAAT — the regular street';
+};
+/* ---------- accessibility settings (Phase 7, main-owned) ----------
+   Defaults: haptics ON (short pulses, Android Chrome; iOS Safari has
+   no navigator.vibrate so it is a silent no-op there, and the toggle
+   + reduced-motion both switch it off), large HUD text OFF.
+   save.haptics / save.largeHud are new keys: save.js sanitize does
+   not know them yet, so persistSave drops them from stored JSON
+   (they survive on the live object). Until save.js canonicalizes
+   them, main mirrors them to a sidecar localStorage key so the
+   choices really persist across reloads; a boolean already on the
+   save (post-save.js-patch) wins over the sidecar. reducedMotion
+   is canonical in save.js already, but it cannot express "user
+   explicitly chose OFF while the OS asks for reduced", so the
+   explicit choice rides in the sidecar and wins over save+OS. */
+globalThis.BR.A11Y_DEFAULTS = { haptics: true, largeHud: false };
+globalThis.BR.resolveA11ySettings = function (save, sidecar, osReduced) {
+  save = save || {}; sidecar = sidecar || {};
+  var pick = function (a, b, dflt) {
+    return typeof a === 'boolean' ? a : (typeof b === 'boolean' ? b : dflt);
+  };
+  var choice = typeof sidecar.reducedMotion === 'boolean'
+    ? sidecar.reducedMotion : null;
+  return {
+    haptics: pick(save.haptics, sidecar.haptics, true),
+    largeHud: pick(save.largeHud, sidecar.largeHud, false),
+    reducedChoice: choice,
+    reducedMotion: choice !== null ? choice
+      : !!(save.reducedMotion || osReduced)
+  };
+};
+/* Haptic pattern for one coalesced event group, or null = stay
+   silent. Pure: caller feature-detects navigator.vibrate.
+   Gates: setting off, reduced motion (sensory load is motion too),
+   silent groups (shield absorbed the hit), and menu modes — never
+   vibrate in ready/paused idle. 'over' is allowed so the final
+   hit/bank of a run still lands. Patterns are short and distinct:
+   join = one soft tick scaled by dancers joined, bank = rising
+   double/triple, hit = long rough double, blast = one thump,
+   on-beat = crisp double so muted players can feel the beat hit. */
+globalThis.BR.hapticPattern = function (type, opts) {
+  opts = opts || {};
+  if (opts.enabled === false || opts.reducedMotion || opts.silent) return null;
+  if (opts.mode === 'ready' || opts.mode === 'paused') return null;
+  var n = Math.max(1, Math.floor(opts.count || 1));
+  switch (type) {
+    case 'join': return [10 + Math.min(10, n * 2)];
+    case 'bank': return (opts.amount || 0) >= 15
+      ? [20, 45, 35, 45, 20] : [18, 40, 28];
+    case 'hit': return [40, 35, 55];
+    case 'blast': return opts.onBeat ? [16, 35, 24] : [20];
+    case 'onbeat': return [16, 35, 24];
+    default: return null;
+  }
+};
+/* Settings strip rects (main-drawn interim until render owns a
+   settings row): bottom thumb zone on home + pause, clear of every
+   render button (home quiet row ends y=874, pause EXIT ends y=672),
+   hidden under shop/screen/how-to overlays. Ids are the contract
+   render should reuse: 'haptics' | 'reducedMotion' | 'largeHud'. */
+globalThis.BR.a11ySettingsRects = function (state) {
+  state = state || {};
+  if (state.mode !== 'ready' && state.mode !== 'paused') return [];
+  if (state.showShop || state.screen || state.showHowTo) return [];
+  var ids = ['haptics', 'reducedMotion', 'largeHud'], out = [];
+  for (var i = 0; i < ids.length; i++) {
+    out.push({ id: ids[i], x: 24 + i * 166, y: 884, w: 158, h: 56 });
+  }
+  return out;
+};
+/* Visual beat cue for muted / reduced-motion play (render's blast
+   ring pulse is disabled under reduced motion, leaving no beat
+   signal when muted too). Ring contracts onto the DHOL button and
+   brightens as the beat arrives; unknown phase (0.5) stays faint —
+   never fake a beat. Pure. */
+globalThis.BR.beatIndicator = function (phase) {
+  var ph = isFinite(phase) ? ((phase % 1) + 1) % 1 : 0.5;
+  var d = Math.min(ph, 1 - ph); // 0 on the beat, 0.5 furthest away
+  var close = 1 - d / 0.5;
+  return { alpha: 0.15 + 0.65 * close * close,
+    ringScale: 1.38 - 0.38 * close, near: d < 0.12 };
+};
 (function () {
   if (typeof document === 'undefined') return;
   var BR = globalThis.BR;
@@ -114,14 +205,38 @@ globalThis.BR.nextDifficulty = function (cur) {
   var save = BR.loadSave(storage);
   if (save.difficulty !== 'chill' && save.difficulty !== 'dhamaka') save.difficulty = 'baraat';
   if (!('lastRun' in save)) save.lastRun = null;
-  var reduced = !!save.reducedMotion ||
-    (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  /* A11y settings: sidecar mirror until save.js canonicalizes
+     haptics/largeHud (see resolveA11ySettings). */
+  var A11Y_KEY = 'baraat-run-a11y-v1';
+  var sidecar = {};
+  try { sidecar = JSON.parse(storage.getItem(A11Y_KEY) || '{}') || {}; }
+  catch (e) { sidecar = {}; }
+  var motionQuery = window.matchMedia
+    ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+  var a11y = BR.resolveA11ySettings(save, sidecar,
+    !!(motionQuery && motionQuery.matches));
+  save.haptics = a11y.haptics;
+  save.largeHud = a11y.largeHud;
+  var reduced = a11y.reducedMotion;
+  function persistA11y() {
+    BR.persistSave(storage, save); // canonical fields (muted/reduced/…)
+    try {
+      storage.setItem(A11Y_KEY, JSON.stringify({ haptics: !!save.haptics,
+        largeHud: !!save.largeHud, reducedMotion: a11y.reducedChoice }));
+    } catch (e) { /* storage full/blocked: in-session choice still holds */ }
+  }
+  /* Screen-reader status line (index.html aria-live). Announce only
+     real changes — mode, coach line, settings, difficulty. */
+  var statusEl = document.getElementById('a11y-status');
+  function announce(msg) { if (statusEl && msg) statusEl.textContent = msg; }
 
   var audio = BR.createAudio();
   audio.setMuted(!!save.muted);
   var particles = BR.createParticles(reduced);
   var floaters = []; // {x,y,text,t,color,size}
   var shake = 0;
+  var hitStopT = 0; // phase7: brief sim freeze from event.feel
+  var frameNo = 0;
   var overHandled = false;   // applyRunToSave exactly once per run end
   var resumeGraceT = 0;      // 0.5s slow-mo after resume (see resumeGame)
   var pendingBlast = false;  // blast edge queued for the next stepGame
@@ -258,25 +373,109 @@ globalThis.BR.nextDifficulty = function (cur) {
     state.difficulty = name;
     BR.persistSave(storage, save);
     audio.play('click');
+    // The pill cycles, so overshoot is easy: say what was picked and
+    // what it changes, every time.
+    floater(W / 2, 820, BR.difficultyBlurb(name), '#FFB627', 26);
+    announce('Difficulty: ' + BR.difficultyBlurb(name));
   }
 
   /* ---------- sizing: fit 540x960, DPR cap 1.5 ---------- */
   var view = { w: W, h: H, t: 0, scale: 1, save: save, beatPulse: 0, beatPhase: 0.5, reducedMotion: reduced,
-    pressedId: null, pressedAt: -9 };
+    pressedId: null, pressedAt: -9,
+    /* A11y contract for render: hudScale multiplies HUD/coach font
+       sizes (1.25 = large text), largeHud/haptics mirror settings. */
+    hudScale: save.largeHud ? 1.25 : 1, largeHud: !!save.largeHud,
+    haptics: !!save.haptics };
+  function syncA11yView() {
+    view.reducedMotion = reduced;
+    view.largeHud = !!save.largeHud;
+    view.hudScale = save.largeHud ? 1.25 : 1;
+    view.haptics = !!save.haptics;
+    if (particles) particles.reduced = reduced; // live, no reload
+    if (reduced) shake = 0;
+  }
+  /* Haptics: feature-detected, guarded, throttled per type so a
+     dancer stream cannot turn into a constant buzz. */
+  var lastBuzzAt = {};
+  function vibrate(pattern) {
+    try {
+      if (typeof navigator !== 'undefined' &&
+          typeof navigator.vibrate === 'function' && !document.hidden) {
+        navigator.vibrate(pattern);
+      }
+    } catch (e) { /* unsupported/blocked: haptics are best-effort */ }
+  }
+  function buzz(type, g) {
+    var pattern = BR.hapticPattern(type, { enabled: !!save.haptics,
+      reducedMotion: reduced, mode: state.mode, silent: !!(g && g.silent),
+      count: g && g.count, amount: g && g.amount, onBeat: !!(g && g.onBeat) });
+    if (!pattern) return;
+    var now = performance.now();
+    var gap = type === 'join' ? 120 : 70;
+    if (now - (lastBuzzAt[type] || -1e9) < gap) return;
+    lastBuzzAt[type] = now;
+    vibrate(pattern);
+  }
+  function toggleSetting(id) {
+    if (id === 'haptics') {
+      save.haptics = !save.haptics;
+      persistA11y(); syncA11yView();
+      var msg = save.haptics
+        ? (reduced ? 'Buzz on, but Less motion keeps it quiet'
+                   : 'Buzz on — feel joins, banks and hits')
+        : 'Buzz off';
+      floater(W / 2, 820, msg, '#FFB627', 26); announce(msg);
+      // Explicit user action (not menu idle): one confirm tick so
+      // turning buzz on proves it works. Reduced motion still wins.
+      if (save.haptics && !reduced) vibrate(12);
+    } else if (id === 'reducedMotion') {
+      a11y.reducedChoice = !reduced;
+      reduced = a11y.reducedChoice;
+      save.reducedMotion = reduced;
+      persistA11y(); syncA11yView();
+      var rmsg = reduced ? 'Less motion on — calmer street, no buzz'
+                         : 'Less motion off';
+      floater(W / 2, 820, rmsg, '#FFB627', 26); announce(rmsg);
+    } else if (id === 'largeHud') {
+      save.largeHud = !save.largeHud;
+      persistA11y(); syncA11yView();
+      var lmsg = save.largeHud ? 'Big text on' : 'Big text off';
+      floater(W / 2, 820, lmsg, '#FFB627', 26); announce(lmsg);
+    }
+    audio.play('click');
+  }
+  if (motionQuery && motionQuery.addEventListener) {
+    motionQuery.addEventListener('change', function (ev) {
+      if (a11y.reducedChoice !== null) return; // explicit choice wins
+      reduced = !!(save.reducedMotion || ev.matches);
+      syncA11yView();
+    });
+  }
+  /* Cached canvas rect: pointermove must never read layout
+     (getBoundingClientRect per move can force reflow mid-drag).
+     Refreshed on resize and on pointerdown (fresh for tap/button
+     hit-tests); the body is fixed/no-scroll so it cannot drift
+     during a drag. */
+  var canvasRect = null;
+  var dprCap = 1.5, frameEma = 16, qualityStep = 0; // phase7 adaptive quality
   function resize() {
-    var dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-    var scale = Math.min(window.innerWidth / W, window.innerHeight / H);
+    var dpr = Math.min(window.devicePixelRatio || 1, dprCap);
+    var scale = Math.max(0.01, Math.min(window.innerWidth / W, window.innerHeight / H));
     canvas.style.width = Math.floor(W * scale) + 'px';
     canvas.style.height = Math.floor(H * scale) + 'px';
     canvas.width = Math.round(W * scale * dpr);
     canvas.height = Math.round(H * scale * dpr);
     view.scale = scale * dpr;
+    canvasRect = canvas.getBoundingClientRect();
   }
   window.addEventListener('resize', resize);
+  window.addEventListener('orientationchange', function () {
+    resize(); setTimeout(resize, 60); // dims may settle after the event
+  });
   resize();
 
   function toLogical(ev) {
-    var r = canvas.getBoundingClientRect();
+    var r = canvasRect || canvas.getBoundingClientRect();
     return { x: (ev.clientX - r.left) / r.width * W, y: (ev.clientY - r.top) / r.height * H };
   }
 
@@ -339,7 +538,7 @@ var name='baraat-run-'+data.dateKey+'.png';
 function download(blob){ var a=document.createElement('a');
 a.href=URL.createObjectURL(blob); a.download=name; document.body.appendChild(a);
 a.click(); setTimeout(function(){URL.revokeObjectURL(a.href);a.remove();},400);
-floater(W/2,760,'Card saved!','#7FE3D0',30); }
+floater(W/2,760,'Card saved!','#7FE3D4',30); }
 if(cv.toBlob){ cv.toBlob(function(blob){
 if(!blob){ floater(W/2,760,'Could not make the card','#FF8FA3',28); return; }
 try{ var file=new File([blob],name,{type:'image/png'});
@@ -351,7 +550,7 @@ return; } }catch(e){} download(blob); },'image/png'); }
 else floater(W/2,760,'Image save not supported here','#FF8FA3',28);
 audio.play('gate'); }
 function shareCopyText(){ var txt=BR.shareText(shareData());
-function done(){ floater(W/2,760,'Copied - paste it anywhere!','#7FE3D0',28); }
+function done(){ floater(W/2,760,'Copied - paste it anywhere!','#7FE3D4',28); }
 function failed(){ floater(W/2,760,'Copy failed - try SAVE IMAGE','#FF8FA3',28); }
 if(navigator.share&&!navigator.clipboard){ navigator.share({text:txt}).then(done).catch(function(){}); }
 else if(navigator.clipboard&&navigator.clipboard.writeText){
@@ -386,7 +585,11 @@ case'pause':pauseGame();audio.play('click');break; case'resume':resumeGame();bre
 case'blast':queueBlast();break; case'diffChill':setDifficulty('chill');break; case'diffBaraat':setDifficulty('baraat');break;
 case'diffDhamaka':setDifficulty('dhamaka');break; case'difficulty':setDifficulty(BR.nextDifficulty(save.difficulty));break; case'revive':BR.revive(state);break;// 'revive' event drained next frame = sound once, not twice
 case'skip':if(BR.declineRevive(state)){handleOver();drainEvents();}break;// decline = game over: credit rewards now, stepGame never runs again case'mute': save.muted=!save.muted;audio.setMuted(save.muted);
-BR.persistSave(storage,save);audio.play('click'); break; case'howto':state.showHowTo=true;audio.play('click');break;
+BR.persistSave(storage,save);audio.play('click');
+floater(W/2,820,save.muted?'Sound off — watch the DHOL ring for the beat':'Sound on','#FFB627',26);
+announce(save.muted?'Sound off':'Sound on'); break;
+case'haptics':case'reducedMotion':case'largeHud':toggleSetting(id);break;
+case'howto':state.showHowTo=true;audio.play('click');break;
 case'closeHowto':
 // the pause overlay if paused, else the menu/results. Mode untouched.
 state.showHowTo=false;audio.play('click'); break; } }  function buttonAt(p) {
@@ -406,7 +609,15 @@ state.showHowTo=false;audio.play('click'); break; } }  function buttonAt(p) {
   canvas.addEventListener('pointerdown', function (ev) {
     ev.preventDefault();
     audio.ensure();
+    canvasRect = canvas.getBoundingClientRect(); // fresh for hit-tests
     var p = toLogical(ev);
+    var strip = BR.a11ySettingsRects(state);
+    for (var si = 0; si < strip.length; si++) {
+      var sb = strip[si];
+      if (p.x >= sb.x && p.x <= sb.x + sb.w && p.y >= sb.y && p.y <= sb.y + sb.h) {
+        pressButton(sb.id); return;
+      }
+    }
     var id = buttonAt(p);
     if (state.mode === 'playing') {
       if (id === 'pause' || id === 'mute' || id === 'blast' || id === 'closeHowto') {
@@ -424,22 +635,44 @@ state.showHowTo=false;audio.play('click'); break; } }  function buttonAt(p) {
     if (id) { pressButton(id); return; }
     if (state.mode === 'paused' && !hasButton('resume')) resumeGame();
   });
+  /* Passive: steering never preventDefaults (touch-action:none in
+     CSS already owns the gesture), so the browser need not wait on
+     this handler before scrolling/compositing. Coalesced events
+     give the freshest sample the hardware reported, not just the
+     one aligned to this frame — lower perceived steer latency. */
   canvas.addEventListener('pointermove', function (ev) {
     if (!drag || ev.pointerId !== drag.pointerId || state.mode !== 'playing') return;
-    var p = toLogical(ev);
-    var dx = p.x - drag.startX, dy = p.y - drag.startY;
-    drag.moved = Math.max(drag.moved, Math.hypot(dx, dy));
-    input.targetX = drag.startPlayerX + dx * 1.15; // relative one-thumb steer
-  });
+    var samples = (typeof ev.getCoalescedEvents === 'function')
+      ? ev.getCoalescedEvents() : null;
+    if (!samples || !samples.length) samples = [ev];
+    for (var i = 0; i < samples.length; i++) {
+      var p = toLogical(samples[i]);
+      var dx = p.x - drag.startX, dy = p.y - drag.startY;
+      drag.moved = Math.max(drag.moved, Math.hypot(dx, dy));
+      if (i === samples.length - 1) {
+        input.targetX = drag.startPlayerX + dx * 1.15; // relative one-thumb steer
+      }
+    }
+  }, { passive: true });
   function endDrag() { drag = null; input.targetX = null; }
   canvas.addEventListener('pointerup', function (ev) {
     if (!drag || ev.pointerId !== drag.pointerId) return;
     var wasDrag = drag;
+    // Final lift position counts toward tap-vs-drag: a quick flick
+    // with no delivered pointermove is still a drag, not a blast.
+    var p = toLogical(ev);
+    wasDrag.moved = Math.max(wasDrag.moved,
+      Math.hypot(p.x - wasDrag.startX, p.y - wasDrag.startY));
     endDrag();
     var tapPhase = BR.tapBeatPhase(wasDrag.beatPhase, wasDrag.moved,
       performance.now() - wasDrag.startT);
     if (state.mode === 'playing' && tapPhase !== null) queueBlast(tapPhase);
   });
+  /* No long-press callout / context menu / pinch-zoom hijack on the
+     play surface (menus keep browser zoom: viewport no longer bans
+     it, touch-action:none is scoped to the canvas). */
+  canvas.addEventListener('contextmenu', function (ev) { ev.preventDefault(); });
+  canvas.addEventListener('gesturestart', function (ev) { ev.preventDefault(); });
   canvas.addEventListener('pointercancel', function (ev) {
     if (drag && ev.pointerId === drag.pointerId) endDrag(); // never a blast
   });
@@ -473,8 +706,16 @@ state.showHowTo=false;audio.play('click'); break; } }  function buttonAt(p) {
       else togglePause();
     } else if (k === 'm' || k === 'M') {
       pressButton('mute');
+    } else if (k === 'v' || k === 'V') {
+      if (!ev.repeat) pressButton('haptics');
+    } else if (k === 'r' || k === 'R') {
+      if (!ev.repeat) pressButton('reducedMotion');
+    } else if (k === 't' || k === 'T') {
+      if (!ev.repeat) pressButton('largeHud');
     } else if (k === 'h' || k === 'H') {
       if (state.mode !== 'playing' && !state.showShop) state.showHowTo = !state.showHowTo;
+    } else if (k.indexOf('Arrow') === 0) {
+      ev.preventDefault(); // steer keys never scroll the page
     }
   });
   window.addEventListener('keyup', function (ev) { keys[ev.key] = false; });
@@ -520,6 +761,8 @@ state.showHowTo=false;audio.play('click'); break; } }  function buttonAt(p) {
              (SFX_PRIORITY[b.type] != null ? SFX_PRIORITY[b.type] : 12);
     });
     var sfx = 0; // cap simultaneous SFX per frame; visuals still show
+    if (!reduced) groups.forEach(function (g) { var f = g.evs[0] && g.evs[0].feel;
+      if (f && f.hitStopMs) hitStopT = Math.max(hitStopT, Math.min(120, f.hitStopMs) / 1000); });
     function play(name, opt) { if (sfx < 4) { sfx++; audio.play(name, opt); } }
     var px = state.player ? state.player.x : W / 2;
     groups.forEach(function (g) {
@@ -528,6 +771,7 @@ state.showHowTo=false;audio.play('click'); break; } }  function buttonAt(p) {
         ? BR.worldToScreen(state, e.x, e.y) : { x: W / 2, y: 420 };
       switch (g.type) {
         case 'join': { // N joins = one pitched sound + <=3 bounded bursts
+          buzz('join', g);
           play('join', { n: state.line.length, amount: g.count, count: g.count, line: state.line.length });
           var step = Math.max(1, Math.floor(g.evs.length / 3));
           for (var i = 0; i < g.evs.length; i += step) {
@@ -538,14 +782,16 @@ state.showHowTo=false;audio.play('click'); break; } }  function buttonAt(p) {
           break;
         }
         case 'hit': // hit+shed coalesced; silent when a shield absorbed it
+          buzz('hit', g); // silent group = shield absorbed it, no buzz
           if (!g.silent) {
             play('hit', { amount: g.amount });
             burst(sp.x, sp.y, 'splash'); burst(sp.x, sp.y, 'dust');
-            if (!reduced) shake = Math.min(shake + 7, 10);
+            if (!reduced) shake = Math.max(shake, ((e.feel && e.feel.trauma) || 0.75) * 10);
           }
           if (g.text) floater(sp.x, sp.y - 50, g.text, '#FFF3D6', 30, true);
           break;
         case 'bank': { // venue+bank+coin+street = ONE celebration/sound
+          buzz('bank', g);
           play('bank', { amount: g.amount, coins: g.coinAmount, street: g.streetAmount });
           var big = g.amount >= 15;
           burst(W / 2, 300, 'firework');
@@ -553,10 +799,10 @@ state.showHowTo=false;audio.play('click'); break; } }  function buttonAt(p) {
           burst(W / 2 + 130, 380, 'coin');
           if (big) {
             burst(W / 2, 240, 'confettiRain'); burst(W / 2, 340, 'ring');
-            if (!reduced) shake = Math.min(shake + 5, 9);
+            if (!reduced) shake = Math.max(shake, ((e.feel && e.feel.trauma) || 0.62) * 10);
           }
           floater(W / 2, 330, g.text || ('+' + g.amount + ' banked!'), '#FFB627', big ? 38 : 30);
-          if (g.streetAmount) floater(W / 2, 250, 'STREET ' + g.streetAmount, '#7FE3D0', 34);
+          if (g.streetAmount) floater(W / 2, 250, 'STREET ' + g.streetAmount, '#7FE3D4', 34);
           // First bank = tutorial core loop learned: persist immediately,
           // not only at game over (a quit here must not replay tutorial).
           if (!save.tutorialDone && state.tutorial && state.tutorial.active &&
@@ -566,14 +812,14 @@ state.showHowTo=false;audio.play('click'); break; } }  function buttonAt(p) {
           break;
         }
         case 'street': // standalone (no bank): visual only, no 2nd celebration
-          floater(W / 2, 250, g.text || ('Street ' + g.amount), '#7FE3D0', 34);
+          floater(W / 2, 250, g.text || ('Street ' + g.amount), '#7FE3D4', 34);
           break;
         case 'pickup':
           if (!g.silent) {
             play('pickup', { kind: kindOf(g, false), amount: g.amount });
             burst(sp.x, sp.y, kindOf(g, false) === 'chai' ? 'heart' : 'petal');
           }
-          if (g.text && !g.silent) floater(sp.x, sp.y - 44, g.text, '#7FE3D0', 30, true);
+          if (g.text && !g.silent) floater(sp.x, sp.y - 44, g.text, '#7FE3D4', 30, true);
           break;
         case 'shield':
           if (!g.silent) play('shield', { kind: 'shield', amount: g.amount });
@@ -581,15 +827,17 @@ state.showHowTo=false;audio.play('click'); break; } }  function buttonAt(p) {
           if (!g.silent) floater(px, 620, g.text || 'SHIELD!', '#4CC9F0', 32);
           break;
         case 'blast': // onbeat folded in: blast accent carries it
+          buzz('blast', g); // on-beat blast = crisper double-pulse
           play('blast', { amount: g.amount, onBeat: g.onBeat });
           burst(sp.x, sp.y, 'blast'); burst(sp.x, sp.y, 'ring');
-          if (!reduced) shake = Math.min(shake + 3, 8);
+          if (!reduced) shake = Math.max(shake, ((g.evs[0].feel && g.evs[0].feel.trauma) || 0.38) * 10);
           if (g.onBeat) {
             burst(px, 700, 'spark');
             floater(px, 610, 'ON BEAT!', '#FFB627', 36);
           } else if (g.text) floater(sp.x, sp.y - 60, g.text, '#FFB627', 30, true);
           break;
         case 'onbeat': // standalone only (blast case folds it in above)
+          buzz('onbeat', g);
           play('onbeat', { amount: g.amount, combo: (state.player && state.player.onBeatStreak) || 1 });
           burst(px, 700, 'spark'); burst(px, 700, 'ring');
           floater(px, 610, g.text || 'ON BEAT!', '#FFB627', 36);
@@ -597,7 +845,7 @@ state.showHowTo=false;audio.play('click'); break; } }  function buttonAt(p) {
         case 'gate':
           play('gate', { kind: kindOf(g, true), amount: g.amount });
           burst(sp.x, sp.y, 'confetti'); burst(sp.x, sp.y, 'spark');
-          floater(sp.x, sp.y - 50, g.text || 'GATE!', '#7FE3D0', 32, true);
+          floater(sp.x, sp.y - 50, g.text || 'GATE!', '#7FE3D4', 32, true);
           break;
         case 'combo':
           if (g.text) floater(sp.x, sp.y - 56, g.text, '#FFB627', 30, true);
@@ -664,16 +912,96 @@ state.showHowTo=false;audio.play('click'); break; } }  function buttonAt(p) {
   }
   function handleOver() { return creditRun(BR.runStats(state)); }
 
+  /* Settings strip (interim, main-drawn): Buzz / Less motion / Big
+     text in the bottom thumb zone on home + pause. Sound already
+     has render buttons on both screens. Replace with a render-owned
+     row reusing ids 'haptics'/'reducedMotion'/'largeHud', then
+     delete this + a11ySettingsRects hit-testing. */
+  function rrMain(x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+  function drawA11yStrip() {
+    var rects = BR.a11ySettingsRects(state);
+    if (!rects.length) return;
+    var labels = { haptics: ['Buzz', !!save.haptics],
+      reducedMotion: ['Less motion', reduced],
+      largeHud: ['Big text', !!save.largeHud] };
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    rects.forEach(function (b) {
+      var on = labels[b.id][1];
+      rrMain(b.x, b.y, b.w, b.h, 18);
+      ctx.fillStyle = on ? '#FFB627' : 'rgba(29,53,87,0.94)'; ctx.fill();
+      ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(255,243,214,0.85)'; ctx.stroke();
+      ctx.font = '800 ' + Math.round(16 * view.hudScale) + 'px system-ui, sans-serif';
+      ctx.fillStyle = on ? '#1D3557' : '#FFF3D6';
+      ctx.fillText(labels[b.id][0] + (on ? ' ON' : ' OFF'),
+        b.x + b.w / 2, b.y + b.h / 2 + 1);
+    });
+    ctx.textBaseline = 'alphabetic';
+  }
+  /* Muted / reduced-motion beat cue: contracting ring on the DHOL
+     button. Render's own ring pulse vanishes under reduced motion;
+     this one is alpha+radius only and shows exactly when the beat
+     is otherwise hard to read (muted, or reduced). */
+  function drawBeatIndicator() {
+    if (state.mode !== 'playing' || (!save.muted && !reduced)) return;
+    var btns = BR.uiButtons ? BR.uiButtons(state, view) : [];
+    var b = null;
+    for (var i = 0; i < btns.length; i++) if (btns[i].id === 'blast') b = btns[i];
+    if (!b) return;
+    var ind = BR.beatIndicator(view.beatPhase);
+    ctx.save();
+    ctx.globalAlpha = ind.alpha;
+    ctx.beginPath();
+    ctx.arc(b.x + b.w / 2, b.y + b.h / 2, (b.w / 2 + 8) * ind.ringScale,
+      0, Math.PI * 2);
+    ctx.lineWidth = ind.near ? 6 : 4;
+    ctx.strokeStyle = '#FFB627'; ctx.stroke();
+    ctx.restore();
+  }
+
   /* ---------- loop ------------------------------------------------------ */
   var last = performance.now();
+  var lastAnnouncedMode = null, lastAnnouncedCoach = null;
   function frame(now) {
     requestAnimationFrame(frame);
-    var dt = Math.min((now - last) / 1000, 1 / 30);
+    frameNo++;
+    // Idle screens render at 30fps: halves canvas ops/sec in menu/shop
+    // (the most expensive frames) with no input/sim impact.
+    if (state.mode !== 'playing' && state.mode !== 'revive' && !(frameNo & 1)) return;
+    var rawMs = now - last;
+    var dt = Math.min(rawMs / 1000, 1 / 30);
     last = now;
+    if (state.mode === 'playing' && rawMs > 0 && rawMs < 250) {
+      frameEma = frameEma * 0.95 + rawMs * 0.05;
+      if (frameEma > 21 && qualityStep < 2) { // sustained slow: shed fill-rate + particles
+        qualityStep++; dprCap = qualityStep === 1 ? 1.25 : 1.0; resize();
+        if (BR.setParticleBudget) BR.setParticleBudget(particles, qualityStep === 1 ? 0.7 : 0.45);
+        frameEma = 16;
+      }
+    }
     view.t = now / 1000;
     view.save = save;
     view.beatPulse = beatPulse();
     view.beatPhase = beatPhase();
+    syncA11yView();
+    if (state.mode !== lastAnnouncedMode) {
+      lastAnnouncedMode = state.mode;
+      announce({ ready: 'Baraat Run menu. Press Play to start.',
+        playing: 'Run started. Drag to steer, tap on the beat to blast.',
+        paused: 'Paused.', revive: 'Mood dipped. Revive or finish?',
+        over: 'Run over. Results shown.' }[state.mode] || '');
+    }
+    if (state.coach && state.coach !== lastAnnouncedCoach) {
+      lastAnnouncedCoach = state.coach;
+      if (state.mode === 'playing') announce(state.coach);
+    }
 
     input.steer = (keys.ArrowLeft || keys.a || keys.A ? -1 : 0) +
                   (keys.ArrowRight || keys.d || keys.D ? 1 : 0);
@@ -684,6 +1012,7 @@ state.showHowTo=false;audio.play('click'); break; } }  function buttonAt(p) {
     pendingBlast = false;
 
     var simDt = dt;
+    if (hitStopT > 0 && state.mode === 'playing') { hitStopT = Math.max(0, hitStopT - dt); simDt = dt * 0.08; }
     if (state.mode === 'playing' || state.mode === 'revive') {
       if (resumeGraceT > 0) { // resume grace slow-mo, real-time countdown
         resumeGraceT = Math.max(0, resumeGraceT - dt);
@@ -719,13 +1048,15 @@ state.showHowTo=false;audio.play('click'); break; } }  function buttonAt(p) {
     for (var j = 0; j < floaters.length; j++) {
       var f = floaters[j];
       ctx.globalAlpha = Math.max(0, 1 - f.t / (f.life || 1.25));
-      ctx.font = '800 ' + f.size + 'px system-ui, sans-serif';
+      ctx.font = '800 ' + Math.round(f.size * view.hudScale) + 'px system-ui, sans-serif';
       ctx.lineWidth = 5; ctx.strokeStyle = 'rgba(29,53,87,.85)';
       ctx.strokeText(f.text, f.x, f.y);
       ctx.fillStyle = f.color;
       ctx.fillText(f.text, f.x, f.y);
     }
     ctx.globalAlpha = 1;
+    drawBeatIndicator();
+    drawA11yStrip();
 
     if (state.mode === 'paused' && !state.showHowTo && !hasButton('resume')) {
       ctx.fillStyle = 'rgba(20,38,63,.72)';

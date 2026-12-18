@@ -135,7 +135,7 @@ globalThis.BR = globalThis.BR || {};
   // all go through this, so a hand-edited or pre-shop save heals).
   function ensureShop(save) {
     save.shop = sanitizeShop(save.shop);
-    save.coins = Math.floor(num(save.coins, 0));
+    save.coins = Math.min(1e9, Math.floor(num(save.coins, 0)));
     save.stats = sanitizeStats(save.stats, save.best);
     return save.shop;
   }
@@ -145,13 +145,24 @@ globalThis.BR = globalThis.BR || {};
     save.stats.totalCoinsSpent += price;
   }
 
+  // A catalogue price must be a finite, non-negative number; anything
+  // else (missing/NaN/negative from a bad catalogue edit) is invalid
+  // and the buy is rejected instead of minting NaN coins / free items.
+  function validPrice(p) {
+    return typeof p === 'number' && isFinite(p) && p >= 0
+      ? Math.floor(p) : null;
+  }
   function priceForLevel(item, level) {
-    if (Array.isArray(item.prices) && typeof item.prices[level] === 'number') {
-      return item.prices[level];
+    if (Array.isArray(item.prices) && level < item.prices.length) {
+      // A listed-but-invalid price rejects the buy; only a missing
+      // entry falls through to the growth formula.
+      return validPrice(item.prices[level]);
     }
-    var growth = typeof item.growth === 'number' && item.growth > 1
-      ? item.growth : 1.8;
-    return Math.round(item.price * Math.pow(growth, level) / 5) * 5;
+    var base = validPrice(item.price);
+    if (base === null) return null;
+    var growth = typeof item.growth === 'number' && isFinite(item.growth) &&
+      item.growth > 1 ? item.growth : 1.8;
+    return Math.round(base * Math.pow(growth, level) / 5) * 5;
   }
 
   // Next upgrade price for `id`, or null if unknown / not an upgrade /
@@ -188,6 +199,9 @@ globalThis.BR = globalThis.BR || {};
         return { ok: false, reason: 'max-level', price: null, level: level };
       }
       var upPrice = priceForLevel(item, level);
+      if (upPrice === null) {
+        return { ok: false, reason: 'invalid-price', price: null, level: level };
+      }
       if (save.coins < upPrice) {
         return { ok: false, reason: 'insufficient-coins', price: upPrice, level: level };
       }
@@ -195,15 +209,19 @@ globalThis.BR = globalThis.BR || {};
       shop.upgrades[item.upgradeKey] = level + 1;
       return { ok: true, reason: 'ok', price: upPrice, level: level + 1 };
     }
+    var price = validPrice(item.price);
+    if (price === null) {
+      return { ok: false, reason: 'invalid-price', price: null, level: null };
+    }
     if (shop.owned.indexOf(item.id) >= 0) {
-      return { ok: false, reason: 'already-owned', price: item.price, level: null };
+      return { ok: false, reason: 'already-owned', price: price, level: null };
     }
-    if (save.coins < item.price) {
-      return { ok: false, reason: 'insufficient-coins', price: item.price, level: null };
+    if (save.coins < price) {
+      return { ok: false, reason: 'insufficient-coins', price: price, level: null };
     }
-    spendCoins(save, item.price);
+    spendCoins(save, price);
     shop.owned.push(item.id);
-    return { ok: true, reason: 'ok', price: item.price, level: null };
+    return { ok: true, reason: 'ok', price: price, level: null };
   };
 
   // Equip an owned character/cosmetic. Upgrades, unknown and unowned
@@ -244,19 +262,27 @@ globalThis.BR = globalThis.BR || {};
       comboWindowMult: 1
     };
     function applyStats(stats, times) {
-      if (!stats) return;
-      perks.joinR += (stats.joinRBonus || 0) * times;
-      perks.magnetR += (stats.magnetRBonus || 0) * times;
-      perks.blastR += (stats.blastRBonus || 0) * times;
-      perks.extraRevives += (stats.revives || 0) * times;
-      if (stats.moodMult) perks.moodMult *= Math.pow(stats.moodMult, times);
-      if (stats.blastCdMult) {
-        perks.blastCdMult *= Math.pow(stats.blastCdMult, times);
+      if (!stats || typeof stats !== 'object') return;
+      // Only finite numbers count: a bad catalogue edit must not turn
+      // radii/multipliers into NaN (which would poison logic maths).
+      function add(key, field) {
+        var v = stats[field];
+        if (typeof v === 'number' && isFinite(v)) perks[key] += v * times;
       }
-      if (stats.coinMult) perks.coinMult *= Math.pow(stats.coinMult, times);
-      if (stats.comboWindowMult) {
-        perks.comboWindowMult *= Math.pow(stats.comboWindowMult, times);
+      function mult(key, field) {
+        var v = stats[field];
+        if (typeof v === 'number' && isFinite(v) && v > 0) {
+          perks[key] *= Math.pow(v, times);
+        }
       }
+      add('joinR', 'joinRBonus');
+      add('magnetR', 'magnetRBonus');
+      add('blastR', 'blastRBonus');
+      add('extraRevives', 'revives');
+      mult('moodMult', 'moodMult');
+      mult('blastCdMult', 'blastCdMult');
+      mult('coinMult', 'coinMult');
+      mult('comboWindowMult', 'comboWindowMult');
     }
     var character = findItem(shop.equipped.character);
     if (character) applyStats(character.perkStats, 1);
@@ -266,7 +292,21 @@ globalThis.BR = globalThis.BR || {};
       var item = findItem('up' + key.charAt(0).toUpperCase() + key.slice(1));
       if (item) applyStats(item.perkStats, lvl);
     });
+    // Sane bounds whatever the catalogue says (legit max loadout is
+    // joinR 66 / magnetR 218 / blastR 235 / revives 3 / mults < 1.4).
+    function clampPerk(v, lo, hi, fallback) {
+      return typeof v === 'number' && isFinite(v)
+        ? Math.max(lo, Math.min(hi, v)) : fallback;
+    }
+    perks.joinR = clampPerk(perks.joinR, 0, 1000, 46);
+    perks.magnetR = clampPerk(perks.magnetR, 0, 1000, 138);
+    perks.blastR = clampPerk(perks.blastR, 0, 1000, 205);
+    perks.extraRevives = Math.floor(clampPerk(perks.extraRevives, 0, 9, 0));
     perks.revives = 1 + perks.extraRevives;
+    perks.moodMult = clampPerk(perks.moodMult, 0.1, 10, 1);
+    perks.blastCdMult = clampPerk(perks.blastCdMult, 0.1, 10, 1);
+    perks.coinMult = clampPerk(perks.coinMult, 0.1, 10, 1);
+    perks.comboWindowMult = clampPerk(perks.comboWindowMult, 0.1, 10, 1);
     perks.moodMult = round4(perks.moodMult);
     perks.blastCdMult = round4(perks.blastCdMult);
     perks.coinMult = round4(perks.coinMult);
@@ -299,8 +339,15 @@ globalThis.BR = globalThis.BR || {};
       best: null, missionDate: null, plays: 0 };
   }
   var DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
+  // Real calendar dates only: '2026-02-30' / '2026-13-01' used to pass
+  // the regex, survive persist, then meta healed them to null and the
+  // streak/daily-best silently vanished. Reject them at the save door.
   function dateKeyOrNull(v) {
-    return (typeof v === 'string' && DATE_KEY_RE.test(v)) ? v : null;
+    if (typeof v !== 'string' || !DATE_KEY_RE.test(v)) return null;
+    var y = +v.slice(0, 4), m = +v.slice(5, 7), d = +v.slice(8, 10);
+    var t = Date.UTC(y, m - 1, d), dt = new Date(t);
+    return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 &&
+      dt.getUTCDate() === d ? v : null;
   }
   // IST (UTC+5:30) date key for stamps when caller/meta give none.
   function todayKey() {
@@ -341,7 +388,9 @@ globalThis.BR = globalThis.BR || {};
   function sanitizeHistory(raw) {
     var out = [];
     if (!Array.isArray(raw)) return out;
-    raw.forEach(function (h) {
+    // Legit history is <= 6 entries; cap the scan so a pathological
+    // hand-edited save cannot make every load walk a huge array.
+    raw.slice(0, 10000).forEach(function (h) {
       if (!h || typeof h !== 'object') return;
       out.push({
         dateKey: dateKeyOrNull(h.dateKey),
@@ -367,7 +416,8 @@ globalThis.BR = globalThis.BR || {};
     d.lastDate = dateKeyOrNull(raw.lastDate);
     d.streak = clampInt(raw.streak, 10000);
     d.freezeWeek = (typeof raw.freezeWeek === 'string' &&
-      raw.freezeWeek.length <= 20) ? raw.freezeWeek : null;
+      /^\d{4}-W(0[1-9]|[1-4]\d|5[0-3])$/.test(raw.freezeWeek))
+      ? raw.freezeWeek : null;
     d.missionDate = dateKeyOrNull(raw.missionDate);
     d.plays = clampInt(raw.plays, 1e9);
     if (raw.best && typeof raw.best === 'object') {
@@ -385,7 +435,12 @@ globalThis.BR = globalThis.BR || {};
     var src = raw && typeof raw === 'object' ? raw.unlocked : null;
     if (!src || typeof src !== 'object') return out;
     (BR.ACHIEVEMENTS || []).forEach(function (a) {
-      if (src[a.id]) out.unlocked[a.id] = dateKeyOrNull(src[a.id]);
+      // Presence is the unlock record, not truthiness of the stamp:
+      // a corrupted stamp ('garbage', true, null) used to sanitize to
+      // {id: null}, then the NEXT sanitize dropped the key entirely
+      // and checkAchievements re-credited the reward. Keep the key
+      // (stamp healed to null) so unlocks survive persist/reload.
+      if (a.id in src) out.unlocked[a.id] = dateKeyOrNull(src[a.id]);
     });
     return out;
   }
@@ -444,8 +499,13 @@ globalThis.BR = globalThis.BR || {};
     if (!save || typeof save !== 'object') save = BR.defaultSave();
     // Render calls this per frame on the trophies screen: a canonical
     // save (the normal case) must not be re-sanitized/replaced 60x/s.
-    if (!save.stats || !save.best || !save.daily || !save.shop ||
-        !save.achievements || !save.achievements.unlocked) {
+    if (!save.stats || typeof save.stats !== 'object' ||
+        !save.best || typeof save.best !== 'object' ||
+        !save.daily || typeof save.daily !== 'object' ||
+        !save.shop || typeof save.shop !== 'object' ||
+        !save.achievements || typeof save.achievements !== 'object' ||
+        !save.achievements.unlocked ||
+        typeof save.achievements.unlocked !== 'object') {
       assignCanonical(save, sanitize(save));
     }
     return (BR.ACHIEVEMENTS || []).map(function (a) {
@@ -470,8 +530,9 @@ globalThis.BR = globalThis.BR || {};
       if (a.id in save.achievements.unlocked) return;
       if (achievementMetric(save, a.metric) >= a.target) {
         save.achievements.unlocked[a.id] = stamp;
-        save.coins += a.reward;
-        save.stats.totalCoinsEarned += a.reward;
+        var reward = Math.min(1e9, Math.floor(num(a.reward, 0)));
+        save.coins = Math.min(1e9, save.coins + reward);
+        save.stats.totalCoinsEarned += reward;
         newly.push(Object.assign({}, a));
       }
     });
@@ -488,6 +549,8 @@ globalThis.BR = globalThis.BR || {};
       doneMissions: [],
       muted: false,
       reducedMotion: false,
+      haptics: true, // phase7 a11y
+      largeHud: false,
       tutorialDone: false,
       difficulty: 'baraat', // v2: chill|baraat|dhamaka (v1 saves default here)
       lastRun: null, // v2: stats of last exited/finished run for menu card
@@ -502,9 +565,10 @@ globalThis.BR = globalThis.BR || {};
     };
   };
 
+  // Strict: only real finite numbers count. Wrong types ('500', true,
+  // [500]) sanitize to the fallback instead of coercing into progress.
   function num(v, fallback) {
-    var n = typeof v === 'number' ? v : Number(v);
-    return isFinite(n) && n >= 0 ? n : fallback;
+    return typeof v === 'number' && isFinite(v) && v >= 0 ? v : fallback;
   }
 
   // Merge whatever survived into a clean save of the exact shape.
@@ -513,16 +577,18 @@ globalThis.BR = globalThis.BR || {};
     var save = BR.defaultSave();
     if (!raw || typeof raw !== 'object') return save;
     if (raw.best && typeof raw.best === 'object') {
-      save.best.distance = num(raw.best.distance, 0);
-      save.best.banked = num(raw.best.banked, 0);
-      save.best.line = num(raw.best.line, 0);
+      save.best.distance = clampInt(raw.best.distance, 1e9);
+      save.best.banked = clampInt(raw.best.banked, 1e9);
+      save.best.line = clampInt(raw.best.line, 10000);
     }
-    save.coins = num(raw.coins, 0);
-    save.runs = Math.floor(num(raw.runs, 0));
+    // Coins are whole and capped: fractional/huge values (33.7,
+    // 1e308) used to persist forever and break shop/display maths.
+    save.coins = clampInt(raw.coins, 1e9);
+    save.runs = clampInt(raw.runs, 1e9);
     if (raw.missions && typeof raw.missions === 'object') {
       for (var i = 0; i < BR.MISSIONS.length; i++) {
         var m = BR.MISSIONS[i];
-        var p = num(raw.missions[m.id], 0);
+        var p = Math.floor(num(raw.missions[m.id], 0));
         if (p > 0) save.missions[m.id] = Math.min(p, m.target);
       }
     }
@@ -537,6 +603,8 @@ globalThis.BR = globalThis.BR || {};
     }
     save.muted = raw.muted === true;
     save.reducedMotion = raw.reducedMotion === true;
+    save.haptics = raw.haptics !== false;
+    save.largeHud = raw.largeHud === true;
     save.tutorialDone = raw.tutorialDone === true;
     save.difficulty = (raw.difficulty === 'chill' || raw.difficulty === 'dhamaka')
       ? raw.difficulty : 'baraat';
@@ -544,11 +612,11 @@ globalThis.BR = globalThis.BR || {};
       // Share identity rides along: menu Share after exit/reload must
       // still say Daily/date/city/tier/character of THAT run.
       save.lastRun = {
-        distance: num(raw.lastRun.distance, 0),
-        banked: num(raw.lastRun.banked, 0),
-        coins: num(raw.lastRun.coins, 0),
-        maxLine: num(raw.lastRun.maxLine, 0),
-        venues: num(raw.lastRun.venues, 0),
+        distance: clampInt(raw.lastRun.distance, 1e9),
+        banked: clampInt(raw.lastRun.banked, 1e9),
+        coins: clampInt(raw.lastRun.coins, 1e9),
+        maxLine: clampInt(raw.lastRun.maxLine, 10000),
+        venues: clampInt(raw.lastRun.venues, 10000),
         daily: raw.lastRun.daily === true,
         dateKey: dateKeyOrNull(raw.lastRun.dateKey),
         city: BR.cityById(raw.lastRun.city) ? raw.lastRun.city : 'mumbai',
@@ -585,6 +653,8 @@ globalThis.BR = globalThis.BR || {};
     save.doneMissions = clean.doneMissions;
     save.muted = clean.muted;
     save.reducedMotion = clean.reducedMotion;
+    save.haptics = clean.haptics;
+    save.largeHud = clean.largeHud;
     save.tutorialDone = clean.tutorialDone;
     save.difficulty = clean.difficulty;
     save.lastRun = clean.lastRun;
@@ -624,7 +694,9 @@ globalThis.BR = globalThis.BR || {};
       try { parsed = JSON.parse(raw); } catch (err) { return BR.defaultSave(); }
     }
     if (!parsed || typeof parsed !== 'object') return BR.defaultSave();
-    if (typeof parsed.v === 'number' && parsed.v !== SAVE_VERSION) {
+    // A present-but-wrong version (999, '1', 1.5) is not trusted; a
+    // missing version is a pre-version/partial save and migrates.
+    if ('v' in parsed && parsed.v !== SAVE_VERSION) {
       return BR.defaultSave(); // incompatible version: start clean
     }
     return sanitize(parsed);
@@ -634,7 +706,8 @@ globalThis.BR = globalThis.BR || {};
   // or full. Never throws into gameplay.
   BR.persistSave = function (storage, save) {
     var store = resolveStorage(storage);
-    if (!store || !save) return false;
+    if (!store || !save || typeof save !== 'object' ||
+        Array.isArray(save)) return false;
     var clean = sanitize(save);
     // Keep the caller's object in the canonical shape too.
     assignCanonical(save, clean);
@@ -677,10 +750,13 @@ globalThis.BR = globalThis.BR || {};
     assignCanonical(save, sanitize(save));
 
     stats = stats || {};
-    var distance = num(stats.distance, 0);
-    var banked = num(stats.banked, 0);
-    var coins = num(stats.coins, 0);
-    var maxLine = num(stats.maxLine != null ? stats.maxLine : stats.line, 0);
+    // Whole, capped run stats: fractional coins (33.7) used to leak
+    // into save.coins/best and persist as fractions forever.
+    var distance = clampInt(stats.distance, 1e9);
+    var banked = clampInt(stats.banked, 1e9);
+    var coins = clampInt(stats.coins, 1e9);
+    var maxLine = clampInt(
+      stats.maxLine != null ? stats.maxLine : stats.line, 10000);
 
     save.runs += 1;
     save.coins += coins;
@@ -694,12 +770,12 @@ globalThis.BR = globalThis.BR || {};
       banked: banked,
       coins: coins,
       maxLine: maxLine,
-      nearMisses: num(stats.nearMisses, 0),
-      venues: num(stats.venues, 0),
-      joined: num(stats.joined, 0),
-      blasts: num(stats.blasts, 0),
-      onBeats: num(stats.onBeats, 0),
-      gates: num(stats.gates, 0)
+      nearMisses: clampInt(stats.nearMisses, 1e9),
+      venues: clampInt(stats.venues, 10000),
+      joined: clampInt(stats.joined, 1e9),
+      blasts: clampInt(stats.blasts, 1e9),
+      onBeats: clampInt(stats.onBeats, 1e9),
+      gates: clampInt(stats.gates, 1e9)
     };
 
     var completed = [];
@@ -727,10 +803,10 @@ globalThis.BR = globalThis.BR || {};
     var st = save.stats;
     st.totalBanked += Math.floor(banked);
     st.totalCoinsEarned += Math.floor(coins) + coinsEarned;
-    st.playtimeSec = Math.round((st.playtimeSec +
-      num(stats.playtime != null ? stats.playtime : stats.time, 0)) * 10) / 10;
+    st.playtimeSec = Math.round((st.playtimeSec + Math.min(1e8,
+      num(stats.playtime != null ? stats.playtime : stats.time, 0))) * 10) / 10;
     st.bestLine = Math.max(st.bestLine, Math.floor(maxLine));
-    st.cowNearMisses += Math.floor(num(stats.cowNearMisses, 0));
+    st.cowNearMisses += clampInt(stats.cowNearMisses, 1e9);
     st.onBeats += Math.floor(values.onBeats);
     st.blasts += Math.floor(values.blasts);
     st.bestVenues = Math.max(st.bestVenues, Math.floor(values.venues));
