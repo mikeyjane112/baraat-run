@@ -95,6 +95,13 @@ globalThis.BR.dailyCounts = function (stats, voluntary) {
   return !!stats && (!voluntary || (stats.distance || 0) >= 100 ||
     (stats.banked || 0) > 0);
 };
+/* Home difficulty pill: one tap cycles Chill -> Baraat -> DHAMAKA.
+   Junk/unknown settles on the default, Baraat. Persisted exactly as
+   before (save.difficulty via setDifficulty). */
+globalThis.BR.nextDifficulty = function (cur) {
+  var order = ['chill', 'baraat', 'dhamaka'], i = order.indexOf(cur);
+  return i < 0 ? 'baraat' : order[(i + 1) % order.length];
+};
 (function () {
   if (typeof document === 'undefined') return;
   var BR = globalThis.BR;
@@ -213,7 +220,7 @@ globalThis.BR.dailyCounts = function (stats, voluntary) {
      best are credited exactly once here if the run never reached game
      over (creditRun's once-flag); exiting from results ('over', already
      credited) or from the menu credits nothing again. lastRun is shown
-     on the menu either way; tutorialDone persists once bank + blast-teach window done. */
+     on the Stats screen either way; tutorialDone persists once bank + blast-teach window done. */
   function exitToMenu() {
     var mode = state.mode, stats = null;
     if (typeof BR.exitToMenu === 'function') {
@@ -365,7 +372,7 @@ if(state.showShop){state.shopTab=id.slice(8);state.shopMsg=null;audio.play('clic
 case'shop':openShop();break; case'shopBack':closeShop();break;
 case'daily':case'city':case'stats':case'achievements':case'share':
 state.screen=id;audio.play('click');break;
-case'screenBack':state.screen=null;audio.play('click');break;
+case'screenBack':state.screen=state.screen==='achievements'?'stats':null;audio.play('click');break;
 case'dailyPlay':startPlaying(BR.istDateKey());break;
 case'shareSave':shareSaveImage();break;
 case'shareCopy':shareCopyText();break;
@@ -377,7 +384,7 @@ case'again':case'restart':startPlaying(state.daily?
 (typeof state.daily==='string'?state.daily:BR.istDateKey()):null);break;
 case'pause':pauseGame();audio.play('click');break; case'resume':resumeGame();break; case'exit':case'menu':exitToMenu();break;
 case'blast':queueBlast();break; case'diffChill':setDifficulty('chill');break; case'diffBaraat':setDifficulty('baraat');break;
-case'diffDhamaka':setDifficulty('dhamaka');break; case'revive':BR.revive(state);break;// 'revive' event drained next frame = sound once, not twice
+case'diffDhamaka':setDifficulty('dhamaka');break; case'difficulty':setDifficulty(BR.nextDifficulty(save.difficulty));break; case'revive':BR.revive(state);break;// 'revive' event drained next frame = sound once, not twice
 case'skip':if(BR.declineRevive(state)){handleOver();drainEvents();}break;// decline = game over: credit rewards now, stepGame never runs again case'mute': save.muted=!save.muted;audio.setMuted(save.muted);
 BR.persistSave(storage,save);audio.play('click'); break; case'howto':state.showHowTo=true;audio.play('click');break;
 case'closeHowto':
@@ -461,7 +468,7 @@ state.showHowTo=false;audio.play('click'); break; } }  function buttonAt(p) {
       else if (state.mode === 'revive') pressButton('revive');
     } else if (k === 'Escape' || k === 'p' || k === 'P') {
       if (state.showHowTo) state.showHowTo = false;
-      else if (state.screen) state.screen = null;
+      else if (state.screen) state.screen = state.screen === 'achievements' ? 'stats' : null;
       else if (state.showShop) closeShop();
       else togglePause();
     } else if (k === 'm' || k === 'M') {

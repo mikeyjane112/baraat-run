@@ -1,0 +1,139 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 500" role="img" aria-label="Baraat Run feature graphic">
+  <title>Baraat Run — Dhol Dhamaka</title>
+  <!-- Play feature graphic source (1024x500), matching
+       assets/banner/feature-graphic.png from generate_assets.py.
+       Title is live <text> in a heavy sans (sans-serif, weight 900);
+       outline before print use. Key art inside central safe area. -->
+  <defs>
+    <g id="flower">
+      <circle cx="0" cy="-13" r="11"/><circle cx="11" cy="-7" r="11"/>
+      <circle cx="11" cy="7" r="11"/><circle cx="0" cy="13" r="11"/>
+      <circle cx="-11" cy="7" r="11"/><circle cx="-11" cy="-7" r="11"/>
+    </g>
+    <g id="dancer">
+      <ellipse cx="0" cy="4" rx="42" ry="9" fill="#0B1526" opacity="0.35"/>
+      <path d="M-12 -58 L-22 -4 M12 -58 L26 -14" stroke="#1D3557" stroke-width="15" stroke-linecap="round"/>
+      <path d="M-30 -126 L-68 -182 M30 -126 L68 -182" stroke="currentColor" stroke-width="16" stroke-linecap="round"/>
+      <circle cx="-70" cy="-186" r="9" fill="#A9713F"/><circle cx="70" cy="-186" r="9" fill="#A9713F"/>
+      <polygon points="-34,-138 34,-138 44,-50 -44,-50" fill="currentColor"/>
+      <polygon points="-34,-138 -6,-138 -10,-54 -40,-54" fill="#0E7C7B"/>
+      <polygon points="34,-138 6,-138 10,-54 40,-54" fill="#0E7C7B"/>
+      <path d="M-30 -134 L34 -64" stroke="#EF476F" stroke-width="11" opacity="0.85"/>
+      <circle cx="0" cy="-166" r="28" fill="#A9713F"/>
+      <ellipse cx="0" cy="-190" rx="31" ry="19" fill="#FFB627"/>
+      <ellipse cx="-8" cy="-197" rx="19" ry="11" fill="#FFC94D"/>
+      <polygon points="0,-200 7,-188 0,-178 -7,-188" fill="#2EC4B6"/>
+      <circle cx="-10" cy="-168" r="3.4" fill="#0B1526"/><circle cx="10" cy="-168" r="3.4" fill="#0B1526"/>
+      <path d="M-11 -158 Q0 -148 11 -158" fill="none" stroke="#0B1526" stroke-width="3.4" stroke-linecap="round"/>
+    </g>
+    <g id="dhol">
+      <rect x="-146" y="-73" width="292" height="146" rx="73" fill="#9A5B23"/>
+      <path d="M-92 -62 L-69 62 L-46 -62 L-23 62 L0 -62 L23 62 L46 -62 L69 62 L92 -62"
+            fill="none" stroke="#FFB627" stroke-width="12" stroke-linejoin="round" stroke-linecap="round"/>
+      <ellipse cx="-130" cy="0" rx="34" ry="68" fill="#FFF3D6"/>
+      <ellipse cx="130" cy="0" rx="34" ry="68" fill="#FFF3D6"/>
+      <ellipse cx="-130" cy="0" rx="15" ry="36" fill="#C9184A"/>
+      <ellipse cx="130" cy="0" rx="15" ry="36" fill="#C9184A"/>
+      <polygon points="0,-27 18,0 0,27 -18,0" fill="#FFB627"/>
+      <circle cx="0" cy="0" r="6" fill="#C9184A"/>
+    </g>
+  </defs>
+
+  <rect width="1024" height="500" fill="#1D3557"/>
+
+  <!-- night building silhouettes + lit windows -->
+  <g fill="#16294A">
+    <rect x="-10" y="210" width="110" height="140"/><rect x="120" y="160" width="90" height="190"/>
+    <rect x="300" y="190" width="120" height="160"/><rect x="470" y="150" width="95" height="200"/>
+    <rect x="610" y="200" width="110" height="150"/><rect x="790" y="165" width="95" height="185"/>
+    <rect x="925" y="215" width="110" height="135"/>
+  </g>
+  <g fill="#FFE9A8">
+    <rect x="30" y="240" width="11" height="14"/><rect x="62" y="282" width="11" height="14"/>
+    <rect x="145" y="195" width="11" height="14"/><rect x="175" y="250" width="11" height="14"/>
+    <rect x="335" y="225" width="11" height="14"/><rect x="380" y="275" width="11" height="14"/>
+    <rect x="500" y="190" width="11" height="14"/><rect x="530" y="255" width="11" height="14"/>
+    <rect x="645" y="240" width="11" height="14"/><rect x="820" y="205" width="11" height="14"/>
+    <rect x="960" y="250" width="11" height="14"/>
+  </g>
+
+  <!-- road receding to the venue -->
+  <polygon points="60,500 410,330 740,330 1045,500" fill="#3B4159"/>
+  <polygon points="0,500 0,330 410,330 60,500" fill="#27334F"/>
+  <polygon points="1024,500 1024,330 740,330 1045,500" fill="#27334F"/>
+  <g fill="#FFF3D6" opacity="0.8">
+    <rect x="566" y="352" width="10" height="16" rx="5"/>
+    <rect x="562" y="392" width="15" height="26" rx="7"/>
+    <rect x="556" y="446" width="22" height="40" rx="10"/>
+  </g>
+
+  <!-- garland swag -->
+  <path d="M-10 24 Q512 110 1034 24" fill="none" stroke="#0E7C7B" stroke-width="8" stroke-linecap="round"/>
+  <g>
+    <use href="#flower" transform="translate(70 36)" fill="#FFB627"/><circle cx="70" cy="36" r="7" fill="#E63946"/>
+    <use href="#flower" transform="translate(215 56)" fill="#FFF3D6"/><circle cx="215" cy="56" r="7" fill="#FFB627"/>
+    <use href="#flower" transform="translate(365 68)" fill="#FFB627"/><circle cx="365" cy="68" r="7" fill="#C9184A"/>
+    <use href="#flower" transform="translate(512 72)" fill="#EF476F"/><circle cx="512" cy="72" r="8" fill="#FFB627"/>
+    <use href="#flower" transform="translate(659 68)" fill="#FFB627"/><circle cx="659" cy="68" r="7" fill="#C9184A"/>
+    <use href="#flower" transform="translate(809 56)" fill="#FFF3D6"/><circle cx="809" cy="56" r="7" fill="#FFB627"/>
+    <use href="#flower" transform="translate(954 36)" fill="#FFB627"/><circle cx="954" cy="36" r="7" fill="#E63946"/>
+  </g>
+
+  <!-- title + sub-line (centre kept calm below) -->
+  <text x="515" y="158" text-anchor="middle" font-family="sans-serif" font-weight="900"
+        font-size="104" fill="#C9184A">BARAAT <tspan fill="#C9184A">RUN</tspan></text>
+  <text x="512" y="152" text-anchor="middle" font-family="sans-serif" font-weight="900"
+        font-size="104" fill="#FFF3D6">BARAAT <tspan fill="#FFB627">RUN</tspan></text>
+  <rect x="192" y="182" width="640" height="52" rx="26" fill="#0E7C7B"/>
+  <text x="512" y="218" text-anchor="middle" font-family="sans-serif" font-weight="800"
+        font-size="31" fill="#FFF3D6">Dhol Dhamaka - lead the wedding party home!</text>
+
+  <!-- venue arch, right third -->
+  <g>
+    <rect x="748" y="308" width="238" height="152" rx="22" fill="#FFE9A8"/>
+    <rect x="822" y="340" width="90" height="120" rx="14" fill="#FFF8E1"/>
+    <rect x="730" y="282" width="36" height="178" rx="14" fill="#C9184A"/>
+    <rect x="968" y="282" width="36" height="178" rx="14" fill="#C9184A"/>
+    <rect x="718" y="250" width="298" height="52" rx="24" fill="#C9184A"/>
+    <rect x="718" y="250" width="298" height="16" rx="8" fill="#FFB627"/>
+    <text x="867" y="290" text-anchor="middle" font-family="sans-serif" font-weight="900"
+          font-size="36" fill="#FFF3D6">SHAADI</text>
+    <use href="#flower" transform="translate(748 340) scale(0.8)" fill="#FFB627"/>
+    <use href="#flower" transform="translate(748 402) scale(0.8)" fill="#EF476F"/>
+    <use href="#flower" transform="translate(986 340) scale(0.8)" fill="#EF476F"/>
+    <use href="#flower" transform="translate(986 402) scale(0.8)" fill="#FFB627"/>
+  </g>
+
+  <!-- hero, left third -->
+  <use href="#dancer" transform="translate(158 482) scale(1.06)" color="#FFF3D6"/>
+  <use href="#dhol" transform="translate(158 402) scale(0.53)"/>
+  <g stroke="#FFF3D6" stroke-width="8" stroke-linecap="round">
+    <line x1="86" y1="288" x2="128" y2="356"/>
+    <line x1="230" y1="288" x2="188" y2="356"/>
+  </g>
+  <circle cx="82" cy="282" r="11" fill="#FFB627"/>
+  <circle cx="234" cy="282" r="11" fill="#FFB627"/>
+
+  <!-- conga line S-curving to the venue -->
+  <use href="#dancer" transform="translate(300 492) scale(0.62)" color="#EF476F"/>
+  <use href="#dancer" transform="translate(392 462) scale(0.62)" color="#0E7C7B"/>
+  <use href="#dancer" transform="translate(478 486) scale(0.62)" color="#FFB627"/>
+  <use href="#dancer" transform="translate(562 452) scale(0.62)" color="#7B2CBF"/>
+  <use href="#dancer" transform="translate(640 470) scale(0.62)" color="#4CC9F0"/>
+  <use href="#dancer" transform="translate(706 438) scale(0.62)" color="#F2762E"/>
+
+  <!-- the cow, deadpan, bottom-right -->
+  <g transform="translate(812 486)">
+    <ellipse cx="0" cy="6" rx="58" ry="8" fill="#0B1526" opacity="0.35"/>
+    <rect x="-34" y="-40" width="12" height="42" rx="6" fill="#FFF6DE"/>
+    <rect x="24" y="-40" width="12" height="42" rx="6" fill="#FFF6DE"/>
+    <rect x="-56" y="-92" width="112" height="60" rx="28" fill="#FFF6DE"/>
+    <ellipse cx="14" cy="-70" rx="22" ry="15" fill="#E8B4B8"/>
+    <rect x="44" y="-104" width="40" height="54" rx="18" fill="#FFF6DE"/>
+    <ellipse cx="76" cy="-62" rx="17" ry="12" fill="#F2C4CE"/>
+    <circle cx="70" cy="-64" r="3" fill="#C9184A"/><circle cx="82" cy="-64" r="3" fill="#C9184A"/>
+    <path d="M52 -92 Q60 -100 68 -92" fill="none" stroke="#0B1526" stroke-width="3.4" stroke-linecap="round"/>
+    <use href="#flower" transform="translate(50 -108) scale(0.62)" fill="#FFB627"/>
+    <circle cx="50" cy="-108" r="5" fill="#EF476F"/>
+  </g>
+</svg>

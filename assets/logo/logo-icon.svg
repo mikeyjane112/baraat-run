@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Baraat Run icon">
+  <title>Baraat Run</title>
+  <!-- Evolved from repo icon.svg: same mark, petal marigolds + glow disc.
+       Full-bleed indigo; mark inside central safe zone for Play masks. -->
+  <defs>
+    <g id="flower">
+      <circle cx="0" cy="-13" r="11"/><circle cx="11" cy="-7" r="11"/>
+      <circle cx="11" cy="7" r="11"/><circle cx="0" cy="13" r="11"/>
+      <circle cx="-11" cy="7" r="11"/><circle cx="-11" cy="-7" r="11"/>
+    </g>
+  </defs>
+  <rect width="512" height="512" fill="#1D3557"/>
+  <circle cx="256" cy="266" r="214" fill="#0E7C7B" opacity="0.28"/>
+  <circle cx="256" cy="266" r="214" fill="none" stroke="#FFB627" stroke-width="4" opacity="0.45"/>
+
+  <!-- Marigold garland swag -->
+  <path d="M92 104 Q256 190 420 104" fill="none" stroke="#0E7C7B" stroke-width="9" stroke-linecap="round"/>
+  <g>
+    <use href="#flower" transform="translate(104 112)" fill="#FFB627"/><circle cx="104" cy="112" r="8" fill="#E63946"/>
+    <use href="#flower" transform="translate(152 136)" fill="#FFF3D6"/><circle cx="152" cy="136" r="8" fill="#FFB627"/>
+    <use href="#flower" transform="translate(204 150)" fill="#FFB627"/><circle cx="204" cy="150" r="8" fill="#C9184A"/>
+    <use href="#flower" transform="translate(256 154)" fill="#EF476F"/><circle cx="256" cy="154" r="9" fill="#FFB627"/>
+    <use href="#flower" transform="translate(308 150)" fill="#FFB627"/><circle cx="308" cy="150" r="8" fill="#C9184A"/>
+    <use href="#flower" transform="translate(360 136)" fill="#FFF3D6"/><circle cx="360" cy="136" r="8" fill="#FFB627"/>
+    <use href="#flower" transform="translate(408 112)" fill="#FFB627"/><circle cx="408" cy="112" r="8" fill="#E63946"/>
+  </g>
+
+  <!-- Crossed dhol sticks -->
+  <g stroke="#FFF3D6" stroke-width="16" stroke-linecap="round">
+    <line x1="170" y1="198" x2="250" y2="270"/>
+    <line x1="342" y1="198" x2="262" y2="270"/>
+  </g>
+  <circle cx="164" cy="192" r="18" fill="#FFB627"/>
+  <circle cx="348" cy="192" r="18" fill="#FFB627"/>
+
+  <!-- Dhol barrel: teal body, cream heads, marigold rope lacing -->
+  <rect x="128" y="252" width="256" height="128" rx="64" fill="#0E7C7B"/>
+  <path d="M176 264 L198 368 L220 264 L242 368 L264 264 L286 368 L308 264 L330 368"
+        fill="none" stroke="#FFB627" stroke-width="11" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M187 368 L209 264 L231 368 L253 264 L275 368 L297 264 L319 368"
+        fill="none" stroke="#FFF3D6" stroke-width="6" opacity="0.5" stroke-linejoin="round" stroke-linecap="round"/>
+  <ellipse cx="142" cy="316" rx="30" ry="60" fill="#FFF3D6"/>
+  <ellipse cx="370" cy="316" rx="30" ry="60" fill="#FFF3D6"/>
+  <ellipse cx="142" cy="316" rx="13" ry="32" fill="#C9184A"/>
+  <ellipse cx="370" cy="316" rx="13" ry="32" fill="#C9184A"/>
+  <polygon points="256,292 272,316 256,340 240,316" fill="#FFB627"/>
+  <circle cx="256" cy="316" r="6" fill="#C9184A"/>
+
+  <!-- Conga line of dancer dots -->
+  <g>
+    <circle cx="140" cy="422" r="17" fill="#E63946"/>
+    <circle cx="192" cy="436" r="19" fill="#FFB627"/>
+    <circle cx="248" cy="422" r="21" fill="#FFF3D6"/>
+    <circle cx="304" cy="436" r="19" fill="#2EC4B6"/>
+    <circle cx="356" cy="422" r="17" fill="#FFB627"/>
+    <circle cx="400" cy="404" r="13" fill="#EF476F"/>
+  </g>
+</svg>

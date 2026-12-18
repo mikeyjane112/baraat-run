@@ -128,10 +128,23 @@ fps and dhol mix on a real phone — Pratik's playtest is the gate.
   safety, screenshot list, Capacitor checklist + costs) and
   `docs/REEL-KIT.md` (3 ready Reel scripts for @dev.prat1k). Nothing has
   been published or posted.
+- **Assets + Play pack (Phase 5)**: `assets/` (logo/banner/icons +
+  `brand/brand-guidelines.md` + reproducible `generate_assets.py`),
+  `play-store/` (512 icon, 1024×500 feature graphic, 8 phone
+  screenshots 1080×1920, 2 tablet renders), and **`final.md`** — the
+  copy-paste Play Console answer sheet (every form question answered,
+  `[FILL]` items marked). PNGs are generated locally (snapshot pushes
+  are UTF-8 text only; drag-upload PNGs via GitHub UI if wanted in
+  repo). Screenshots are authored marketing renders in game style —
+  replace/verify with real phone captures before Play submission
+  (mapping in `play-store/screenshots/README.md`).
+- **Home screen**: minimal — title, hero, one PLAY button, difficulty
+  pill, Daily/Shop/Cities row, quiet How/Sound/Share/Stats row;
+  missions + last run live on the Stats screen.
 
 ## Next steps
 
 1. Pratik playtests v3; tune feel/difficulty/dhol mix/shop prices.
 2. Enable GitHub Pages (steps above) for a shareable link + PWA install.
 3. Shoot Reel 1 from `docs/REEL-KIT.md`; share-card loop does the rest.
-4. Capacitor wrapper for Play Store when ready (see store checklist).
+4. Capacitor wrapper for Play Store when ready — follow `final.md` end to end.

@@ -154,22 +154,21 @@ label:owned?(shopEquipped(save,item)?'EQUIPPED':'EQUIP'):'BUY'});}); return out;
     cout.push({ id: 'festivalCycle', x: 140, y: 806, w: 260, h: 44,
       label: 'Festival: ' + String((save && save.festival) || 'auto') });
     return cout; }
-  if (scr === 'stats' || scr === 'achievements') return [backBtn];
+  if (scr === 'stats') return [backBtn, { id: 'achievements', x: 120, y: 852, w: 300, h: 56, label: 'TROPHIES' }];
+  if (scr === 'achievements') return [backBtn];
   if (scr === 'share') return [backBtn, { id: 'shareSave', x: 70, y: 610, w: 400, h: 72, label: 'SAVE IMAGE' },
     { id: 'shareCopy', x: 70, y: 696, w: 400, h: 64, label: 'COPY TEXT' }];
-  if (mode === 'ready') {
-    return [ { id: 'start', x: 70, y: 750, w: 400, h: 76, label: 'PLAY!' },
-      { id: 'daily', x: 54, y: 564, w: 208, h: 56, label: 'Daily Street' },
-      { id: 'city', x: 278, y: 564, w: 208, h: 56, label: cityOf(state, save).name || 'City' },
-      { id: 'stats', x: 54, y: 628, w: 132, h: 48, label: 'Stats' },
-      { id: 'achievements', x: 194, y: 628, w: 158, h: 48, label: 'Trophies' },
-      { id: 'share', x: 360, y: 628, w: 126, h: 48, label: 'Share' },
-      { id: 'diffChill', x: 54, y: 692, w: 132, h: 48, label: 'CHILL' },
-      { id: 'diffBaraat', x: 204, y: 692, w: 132, h: 48, label: 'BARAAT' },
-      { id: 'diffDhamaka', x: 354, y: 692, w: 132, h: 48, label: 'DHAMAKA' },
-      { id: 'howto', x: 70, y: 836, w: 118, h: 52, label: 'HOW TO' },
-      { id: 'shop', x: 196, y: 836, w: 148, h: 52, label: 'SHOP' },
-      { id: 'mute', x: 352, y: 836, w: 118, h: 52, label: muted ? 'SOUND OFF' : 'SOUND ON' }
+  if (mode === 'ready') { // clean home: PLAY, difficulty pill, one
+    // secondary row, one quiet icon row. 9 tappable, all >=62 logical px.
+    return [ { id: 'start', x: 70, y: 548, w: 400, h: 88, label: 'PLAY' },
+      { id: 'difficulty', x: 120, y: 650, w: 300, h: 66, label: 'Difficulty' },
+      { id: 'daily', x: 36, y: 730, w: 148, h: 66, label: 'Daily' },
+      { id: 'shop', x: 196, y: 730, w: 148, h: 66, label: 'Shop' },
+      { id: 'city', x: 356, y: 730, w: 148, h: 66, label: cityOf(state, save).name || 'Cities' },
+      { id: 'howto', x: 36, y: 808, w: 105, h: 66, label: 'How to Play' },
+      { id: 'mute', x: 157, y: 808, w: 105, h: 66, label: muted ? 'Sound off' : 'Sound on' },
+      { id: 'share', x: 278, y: 808, w: 105, h: 66, label: 'Share' },
+      { id: 'stats', x: 399, y: 808, w: 105, h: 66, label: 'Stats' }
     ]; }
   if (mode === 'paused') { return [ { id: 'resume', x: 110, y: 296, w: 320, h: 72, label: 'RESUME' },
       { id: 'restart', x: 110, y: 382, w: 320, h: 60, label: state && state.daily ? 'RESTART DAILY' : 'RESTART' },
@@ -1292,35 +1291,53 @@ function fmtPlaytime(sec) { sec = Math.max(0, Math.floor(num(sec, 0)));
   var h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60);
   return h > 0 ? h + 'h ' + m + 'm' : (m > 0 ? m + 'm' : sec + 's'); }
 function statsScr(ctx, C, state, save, t, btns) {
+  // Home declutter landing spot: last run + active missions live here,
+  // trophies one tap deeper (back from trophies returns here).
   screenHead(ctx, C, 'STATS', 'Every baraat you have led', btns);
   var st = (save && save.stats) || {}; var best = (save && save.best) || {};
-  stat(ctx, C, 54, 140, 208, 'RUNS', String(Math.floor(num(save && save.runs, 0))), C.teal);
-  stat(ctx, C, 278, 140, 208, 'TOTAL BANKED', String(Math.floor(num(st.totalBanked, 0))), C.teal);
-  stat(ctx, C, 54, 240, 208, 'BEST LINE', String(Math.floor(num(st.bestLine, num(best.line, 0)))));
-  stat(ctx, C, 278, 240, 208, 'COINS EARNED', String(Math.floor(num(st.totalCoinsEarned, 0))));
-  stat(ctx, C, 54, 340, 208, 'COINS SPENT', String(Math.floor(num(st.totalCoinsSpent, 0))));
-  stat(ctx, C, 278, 340, 208, 'PLAYTIME', fmtPlaytime(st.playtimeSec));
-  text(ctx, 'TOP RUNS', 54, 468, C.indigo, 900, 20, 'left');
+  var last = state.lastRun || (save && save.lastRun) || null;
+  card(ctx, 54, 136, 432, 62, 'rgba(255,182,39,0.16)', C.marigold);
+  text(ctx, 'LAST RUN', 78, 156, SLATE, 900, 14, 'left');
+  if (last) text(ctx, Math.floor(num(last.distance, 0)) + 'm  \u2022  ' +
+      Math.floor(num(last.banked, 0)) + ' banked  \u2022  +' +
+      Math.floor(num(last.coins, 0)) + ' coins', 78, 182, C.indigo, 900, 20, 'left', 384);
+  else text(ctx, 'No runs yet — hit PLAY!', 78, 182, C.indigo, 800, 19, 'left', 384);
+  card(ctx, 54, 210, 432, 126);
+  text(ctx, 'MISSIONS', 78, 232, C.indigo, 900, 16, 'left');
+  var missions = missionsList(save);
+  if (!missions.length) text(ctx, 'Fresh missions on your first run!', W / 2, 282, SLATE, 700, 18);
+  missions.forEach(function (m, i) { missionRow(ctx, C, save, m, 70, 246 + i * 30, 400, false, 26); });
+  var cells = [['RUNS', String(Math.floor(num(save && save.runs, 0))), C.teal],
+    ['BANKED', String(Math.floor(num(st.totalBanked, 0))), C.teal],
+    ['BEST LINE', String(Math.floor(num(st.bestLine, num(best.line, 0)))), C.indigo],
+    ['BEST', Math.floor(num(best.distance, 0)) + 'm', C.indigo],
+    ['COINS', String(Math.floor(num(save && save.coins, 0))), C.indigo],
+    ['PLAYTIME', fmtPlaytime(st.playtimeSec), C.indigo]];
+  cells.forEach(function (c, i) { var x = 54 + (i % 3) * 148, y = 348 + Math.floor(i / 3) * 84;
+    card(ctx, x, y, 136, 72);
+    text(ctx, c[0], x + 68, y + 20, SLATE, 900, 13.5, 'center', 124);
+    text(ctx, c[1], x + 68, y + 48, c[2], 900, 28, 'center', 124); });
+  text(ctx, 'TOP RUNS', 54, 536, C.indigo, 900, 19, 'left');
   var hist = Array.isArray(save && save.history) ? save.history.slice(0, 5) : [];
-  if (!hist.length) text(ctx, 'No runs yet — your best five will live here.', W / 2, 540, SLATE, 700, 18, 'center', 420);
-  hist.forEach(function (h, i) { h = h || {}; var y = 492 + i * 72;
-    card(ctx, 54, y, 432, 62, i === 0 ? 'rgba(255,182,39,0.18)' : '#FFF',
+  if (!hist.length) text(ctx, 'Your best five runs will live here.', W / 2, 600, SLATE, 700, 18, 'center', 420);
+  hist.forEach(function (h, i) { h = h || {}; var y = 552 + i * 58;
+    card(ctx, 54, y, 432, 50, i === 0 ? 'rgba(255,182,39,0.18)' : '#FFF',
       i === 0 ? C.marigold : 'rgba(29,53,87,0.16)');
-    circle(ctx, 92, y + 31, 19, i === 0 ? C.marigold : C.indigo);
-    text(ctx, String(i + 1), 92, y + 32, i === 0 ? C.indigo : C.cream, 900, 20);
-    text(ctx, Math.floor(num(h.banked, 0)) + ' banked  •  ' + Math.floor(num(h.distance, 0)) + 'm',
-      128, y + 22, C.indigo, 900, 19, 'left', 250);
+    circle(ctx, 88, y + 25, 16, i === 0 ? C.marigold : C.indigo);
+    text(ctx, String(i + 1), 88, y + 26, i === 0 ? C.indigo : C.cream, 900, 18);
+    text(ctx, Math.floor(num(h.banked, 0)) + ' banked  \u2022  ' + Math.floor(num(h.distance, 0)) + 'm',
+      118, y + 18, C.indigo, 900, 18, 'left', 240);
     var meta = [prettyDate(h.dateKey), h.city ? String(cityEntry(h.city).name || h.city) : '',
-      h.tier ? String(h.tier) : '', h.daily ? 'Daily' : ''].filter(Boolean).join('  •  ');
-    text(ctx, meta, 128, y + 46, SLATE, 700, 14.5, 'left', 250);
-    coin(ctx, C, 402, y + 31, 13);
-    text(ctx, String(Math.floor(num(h.coins, 0))), 424, y + 32, C.indigo, 900, 19, 'left', 56); });
-  pill(ctx, C, 84, 868, 372, 44, C.indigo, C.marigold);
-  star(ctx, 122, 890, 10, C.marigold);
-  text(ctx, 'Best ' + Math.floor(num(best.distance, 0)) + 'm  \u2022  ' +
-    Math.floor(num(best.banked, 0)) + ' banked  \u2022  ' +
-    Math.floor(num(save && save.coins, 0)) + ' coins in hand',
-    W / 2 + 14, 891, C.cream, 900, 16.5, 'center', 320); }
+      h.tier ? String(h.tier) : '', h.daily ? 'Daily' : ''].filter(Boolean).join('  \u2022  ');
+    text(ctx, meta, 118, y + 38, SLATE, 700, 13.5, 'left', 240);
+    coin(ctx, C, 404, y + 25, 12);
+    text(ctx, String(Math.floor(num(h.coins, 0))), 424, y + 26, C.indigo, 900, 18, 'left', 56); });
+  var tb = findBtn(btns, 'achievements');
+  if (tb) { button(ctx, C, { id: tb.id, x: tb.x, y: tb.y, w: tb.w, h: tb.h, label: '' },
+      'secondary', null, t);
+    trophyIcon(ctx, C, tb.x + tb.w / 2 - 66, tb.y + tb.h / 2, 15);
+    text(ctx, 'TROPHIES', tb.x + tb.w / 2 + 14, tb.y + tb.h / 2 + 1, C.cream, 900, 19); }
+}
 function achScr(ctx, C, state, save, t, btns) { var list = achList(save);
   var done = list.filter(function (a) { return a.unlocked; }).length;
   screenHead(ctx, C, 'TROPHIES', list.length ? done + ' of ' + list.length + ' unlocked' : 'Achievements', btns);
@@ -1416,19 +1433,26 @@ function festivalOverlay(ctx, C, fest, t, scroll, reduced) { if (!fest) return; 
         var ry = ((hash(i * 5.9) * H + t * 680) % (H + 40)) - 20;
         ctx.moveTo(rx, ry); ctx.lineTo(rx - 6, ry + 19); } ctx.stroke(); }
     ctx.restore(); } }
-function dailyBtn(ctx, C, b, save, t) { if (!b) return; var info = dailyInfoOf(save);
-  button(ctx, C, { id: b.id, x: b.x, y: b.y, w: b.w, h: b.h, label: '' }, 'smallPrimary', null, t);
-  flame(ctx, b.x + 30, b.y + b.h / 2 + 12, 13, t, 3);
-  text(ctx, 'DAILY STREET', b.x + 52, b.y + 20, C.indigo, 900, 18.5, 'left', b.w - 96);
-  text(ctx, info.streak > 0 ? info.streak + '-day streak' : 'Start your streak',
-    b.x + 52, b.y + 42, 'rgba(29,53,87,0.75)', 800, 14, 'left', b.w - 96);
-  if (info.playedToday) { circle(ctx, b.x + b.w - 24, b.y + 22, 13, C.teal);
-    tick(ctx, b.x + b.w - 24, b.y + 22, 7, C.cream); } }
-function cityBtn(ctx, C, b, state, save, t) { if (!b) return; var city = cityOf(state, save);
-  button(ctx, C, { id: b.id, x: b.x, y: b.y, w: b.w, h: b.h, label: '' }, 'secondary', null, t);
-  signIcon(ctx, C, b.x + 32, b.y + b.h / 2, 15);
-  text(ctx, String(city.name || 'City').toUpperCase(), b.x + 56, b.y + 20, C.cream, 900, 19, 'left', b.w - 68);
-  text(ctx, 'Change city', b.x + 56, b.y + 42, 'rgba(255,243,214,0.75)', 800, 14, 'left', b.w - 68); }
+// Home secondary row: icon over label over one quiet sub-line.
+function homeBtn(ctx, C, b, style, icon, label, sub, t) { if (!b) return;
+  button(ctx, C, { id: b.id, x: b.x, y: b.y, w: b.w, h: b.h, label: '' }, style, null, t);
+  icon(b.x + b.w / 2, b.y + 21);
+  text(ctx, label, b.x + b.w / 2, b.y + 44, style === 'smallPrimary' ? C.indigo : C.cream, 900, 17, 'center', b.w - 16);
+  if (sub) text(ctx, sub, b.x + b.w / 2, b.y + 59, style === 'smallPrimary'
+    ? 'rgba(29,53,87,0.72)' : 'rgba(255,243,214,0.72)', 700, 12.5, 'center', b.w - 16); }
+// Home quiet icon row: ghost button, drawn icon + tiny label.
+function quietBtn(ctx, C, b, icon, label, t) { if (!b) return;
+  button(ctx, C, { id: b.id, x: b.x, y: b.y, w: b.w, h: b.h, label: '' }, 'ghost', null, t);
+  icon(b.x + b.w / 2, b.y + 25);
+  text(ctx, label, b.x + b.w / 2, b.y + 52, 'rgba(255,243,214,0.92)', 800, 13.5, 'center', b.w - 10); }
+function speakerIcon(ctx, C, x, y, muted) { ctx.beginPath();
+  ctx.moveTo(x - 13, y - 5); ctx.lineTo(x - 6, y - 5); ctx.lineTo(x + 3, y - 13);
+  ctx.lineTo(x + 3, y + 13); ctx.lineTo(x - 6, y + 5); ctx.lineTo(x - 13, y + 5);
+  ctx.closePath(); ctx.fillStyle = C.cream; ctx.fill();
+  if (muted) { line(ctx, x + 8, y - 8, x + 17, y + 8, C.marigold, 4);
+    line(ctx, x + 17, y - 8, x + 8, y + 8, C.marigold, 4); }
+  else { ctx.beginPath(); ctx.arc(x + 6, y, 9, -0.9, 0.9);
+    ctx.strokeStyle = C.marigold; ctx.lineWidth = 3.5; ctx.lineCap = 'round'; ctx.stroke(); } }
 function miniBtn(ctx, C, b, icon, label, t) { if (!b) return;
   button(ctx, C, { id: b.id, x: b.x, y: b.y, w: b.w, h: b.h, label: '' }, 'secondary', null, t);
   icon(b.x + 25, b.y + b.h / 2);
@@ -1437,80 +1461,88 @@ function shareEntryBtn(ctx, C, b, t) { if (!b) return;
   button(ctx, C, { id: b.id, x: b.x, y: b.y, w: b.w, h: b.h, label: '' }, 'secondary', null, t);
   shareIcon(ctx, C, b.x + 30, b.y + b.h / 2, 13);
   text(ctx, 'SHARE', b.x + 52, b.y + b.h / 2 + 1, C.cream, 900, 19, 'left', b.w - 58); }
-function readyScr(ctx,C,state,save,t,btns,pal,beatPulse,reduced,look){
-ctx.save();ctx.globalAlpha=0.4;ctx.fillStyle=C.indigo;ctx.fillRect(0,0,W,252);
-ctx.globalAlpha=0.2;ctx.fillRect(0,252,W,54);ctx.restore();for(var i=0;i<9;i++){
-var fx=60+i*52,fy=34+Math.sin((i/8)*Math.PI)*18;flower(ctx,fx,fy,10,i%2?C.marigold:C.cream,C.pink);}
-title(ctx,C,'BARAAT',W/2,94,76,C.cream);title(ctx,C,'RUN',W/2,162,76,C.marigold);
-note(ctx,84,164,14,C.marigold);note(ctx,436,94,12,C.cream);star(ctx,452,158,11,C.marigold);
-star(ctx,88,88,9,C.cream);var sub='Lead the dhol. Grow the line. Deliver the party!';
-var sw=Math.min(492,measure(ctx,sub,19)+44);pill(ctx,C,W/2-sw/2,192,sw,38,C.indigo,C.marigold);
-text(ctx,sub,W/2,212,C.cream,800,19,'center',sw-32);
-if(festG){pill(ctx,C,70,238,400,36,'rgba(29,53,87,0.92)',C.marigold);
-if(festG.id==='diwali')diyaIcon(ctx,C,102,258,11,t,reduced);
-else if(festG.id==='holi'){[C.pink,C.teal,C.marigold].forEach(function(cc,ci){
-circle(ctx,92+ci*16,256,7,cc);});}
-else{line(ctx,94,246,88,264,'#BFE7F7',3.5);line(ctx,108,246,102,264,'#BFE7F7',3.5);}
-text(ctx,String(festG.name||''),W/2+16,257,C.cream,900,19,'center',330);}
-else{for(var bi=0;bi<11;bi++){flower(ctx,70+bi*40,256+Math.sin(bi/10*Math.PI)*8,7,
-bi%2?C.marigold:C.pink,C.cream);}}
-var kinds=['aunty','kid','vip','uncle','normal','normal'];
-var arc=[[-152,-42],[152,-42],[-166,24],[166,24],[-102,42],[102,42]];
-for(var k=arc.length-1;k>=0;k--){person(ctx,C,W/2+arc[k][0],366+arc[k][1],
-0.82*KIND_DEF[kinds[k]],outfitColor(look,pal[k%pal.length],k*2.3+1),k*2.3+1,t,
-{phase:k*0.85,kind:kinds[k],reduced:reduced});}
-hero(ctx,C,W/2,376,t,state.player||{},'ready',beatPulse,reduced,look);
-var best=(save&&save.best)||{};var lastRun=state.lastRun||(save&&save.lastRun)||null;
-var strip='BEST '+Math.floor(num(best.distance,0))+'m  \u2022  '+
-Math.floor(num(best.banked,0))+' banked  \u2022  '+Math.floor(num(save&&save.coins,0))+' coins';
-if(lastRun){strip+='   |   LAST '+Math.floor(num(lastRun.distance,0))+'m \u2022 '+
-Math.floor(num(lastRun.banked,0))+' banked';}
-var bw2=Math.min(500,measure(ctx,strip,16.5)+44);
-pill(ctx,C,W/2-bw2/2,434,bw2,38,'rgba(29,53,87,0.9)','rgba(255,243,214,0.8)');
-star(ctx,W/2-bw2/2+22,453,9,C.marigold);
-text(ctx,strip,W/2+12,454,C.cream,900,16.5,'center',bw2-52);
-var missions=missionsList(save);
-rr(ctx,54,486,432,70,18);ctx.fillStyle='rgba(16,30,56,0.55)';ctx.fill();
-ctx.lineWidth=2.5;ctx.strokeStyle='rgba(255,243,214,0.55)';ctx.stroke();
-pill(ctx,C,70,474,104,24,C.indigo,C.marigold);text(ctx,'MISSIONS',122,487,C.marigold,900,13.5);
-if(!missions.length){text(ctx,'Fresh missions on your first run!',W/2,524,C.cream,700,17);}
-missions.forEach(function(m,mi){missionRow(ctx,C,save,m,66,492+mi*22,408,true,20);});
-dailyBtn(ctx,C,findBtn(btns,'daily'),save,t);
-cityBtn(ctx,C,findBtn(btns,'city'),state,save,t);
-miniBtn(ctx,C,findBtn(btns,'stats'),function(x,y){chartIcon(ctx,C,x,y,14);},'STATS',t);
-miniBtn(ctx,C,findBtn(btns,'achievements'),function(x,y){trophyIcon(ctx,C,x,y,14);},'TROPHIES',t);
-miniBtn(ctx,C,findBtn(btns,'share'),function(x,y){shareIcon(ctx,C,x,y,13);},'SHARE',t);
-difficultyBtns(ctx,C,state,save,btns);button(ctx,C,findBtn(btns,'start'),'primary',null,t);
-button(ctx,C,findBtn(btns,'howto'),'secondary',null,t);
-shopEntryBtn(ctx,C,findBtn(btns,'shop'),save,t);
-var muteBtn=findBtn(btns,'mute');if(muteBtn){
-button(ctx,C,{id:'mute',x:muteBtn.x,y:muteBtn.y,w:muteBtn.w,h:muteBtn.h,
-label:(save&&save.muted)?'SOUND OFF':'SOUND ON'},'secondary',null,t);}
-text(ctx,'Drag to steer  \u2022  Tap = dhol blast on the beat',W/2,912,
-'rgba(255,243,214,0.9)',800,16);}
+function readyScr(ctx, C, state, save, t, btns, pal, beatPulse, reduced, look) {
+  // Clean home (Phase 5): chips, title, hero scene, PLAY, difficulty
+  // pill, Daily/Shop/Cities, quiet icon row. Missions + last run live
+  // on Stats; festival is one slim banner, only while active.
+  ctx.save(); ctx.globalAlpha = 0.38; ctx.fillStyle = C.indigo; ctx.fillRect(0, 0, W, 238);
+  ctx.globalAlpha = 0.16; ctx.fillRect(0, 238, W, 44); ctx.restore();
+  var best = (save && save.best) || {};
+  pill(ctx, C, 36, 24, 132, 38, 'rgba(29,53,87,0.62)', 'rgba(255,243,214,0.45)');
+  coin(ctx, C, 58, 43, 11);
+  text(ctx, String(Math.floor(num(save && save.coins, 0))), 76, 44, C.cream, 900, 17, 'left', 84);
+  pill(ctx, C, 372, 24, 132, 38, 'rgba(29,53,87,0.62)', 'rgba(255,243,214,0.45)');
+  star(ctx, 394, 43, 9, C.marigold);
+  text(ctx, 'BEST ' + Math.floor(num(best.distance, 0)) + 'm', 410, 44, C.cream, 900, 15, 'left', 88);
+  for (var i = 0; i < 5; i++) flower(ctx, 216 + i * 27, 34 + Math.sin(i / 4 * Math.PI) * 7, 7,
+    i % 2 ? C.marigold : C.cream, C.pink);
+  title(ctx, C, 'BARAAT', W / 2, 108, 72, C.cream);
+  title(ctx, C, 'RUN', W / 2, 174, 72, C.marigold);
+  text(ctx, 'Lead the dhol. Grow the line.', W / 2, 220, 'rgba(255,243,214,0.92)', 800, 18);
+  if (festG) { pill(ctx, C, 110, 240, 320, 34, 'rgba(29,53,87,0.88)', C.marigold);
+    if (festG.id === 'diwali') diyaIcon(ctx, C, 140, 259, 10, t, reduced);
+    else if (festG.id === 'holi') [C.pink, C.teal, C.marigold].forEach(function (cc, ci) {
+      circle(ctx, 130 + ci * 15, 257, 6.5, cc); });
+    else { line(ctx, 134, 248, 128, 266, '#BFE7F7', 3.5); line(ctx, 148, 248, 142, 266, '#BFE7F7', 3.5); }
+    text(ctx, String(festG.name || ''), W / 2 + 14, 258, C.cream, 900, 17, 'center', 260); }
+  var kinds = ['aunty', 'kid', 'vip', 'uncle', 'normal', 'normal'];
+  var arc = [[-152, -46], [152, -46], [-168, 22], [168, 22], [-104, 46], [104, 46]];
+  for (var k = arc.length - 1; k >= 0; k--) person(ctx, C, W / 2 + arc[k][0], 398 + arc[k][1],
+    0.82 * KIND_DEF[kinds[k]], outfitColor(look, pal[k % pal.length], k * 2.3 + 1), k * 2.3 + 1, t,
+    { phase: k * 0.85, kind: kinds[k], reduced: reduced });
+  var heroLook = { character: look.character, dhol: look.dhol, outfit: look.outfit,
+    theme: look.theme, scale: 1.12 };
+  hero(ctx, C, W / 2, 404, t, state.player || {}, 'ready', beatPulse, reduced, heroLook);
+  button(ctx, C, findBtn(btns, 'start'), 'primary', null, t);
+  difficultyPill(ctx, C, state, save, btns, t);
+  var info = dailyInfoOf(save);
+  homeBtn(ctx, C, findBtn(btns, 'daily'), 'smallPrimary',
+    function (x, y) { flame(ctx, x, y + 9, 12, t, 3); }, 'DAILY',
+    info.streak > 0 ? info.streak + '-day streak' : 'Start your streak', t);
+  var db = findBtn(btns, 'daily');
+  if (db && info.playedToday) { circle(ctx, db.x + db.w - 18, db.y + 18, 11, C.teal);
+    tick(ctx, db.x + db.w - 18, db.y + 18, 6, C.cream); }
+  homeBtn(ctx, C, findBtn(btns, 'shop'), 'secondary',
+    function (x, y) { coin(ctx, C, x, y, 13); }, 'SHOP', 'Baraat Bazaar', t);
+  homeBtn(ctx, C, findBtn(btns, 'city'), 'secondary',
+    function (x, y) { signIcon(ctx, C, x, y, 14); }, 'CITIES',
+    String(cityOf(state, save).name || ''), t);
+  quietBtn(ctx, C, findBtn(btns, 'howto'), function (x, y) {
+    ctx.beginPath(); ctx.arc(x, y, 14, 0, Math.PI * 2);
+    ctx.strokeStyle = C.cream; ctx.lineWidth = 3; ctx.stroke();
+    text(ctx, '?', x, y + 1, C.marigold, 900, 20); }, 'How to', t);
+  quietBtn(ctx, C, findBtn(btns, 'mute'), function (x, y) {
+    speakerIcon(ctx, C, x, y, !!(save && save.muted)); },
+    (save && save.muted) ? 'Muted' : 'Sound', t);
+  quietBtn(ctx, C, findBtn(btns, 'share'), function (x, y) { shareIcon(ctx, C, x, y, 13); }, 'Share', t);
+  quietBtn(ctx, C, findBtn(btns, 'stats'), function (x, y) { chartIcon(ctx, C, x, y, 14); }, 'Stats', t);
+}
 function shopEntryBtn(ctx,C,b,save,t){if(!b)return;
 button(ctx,C,{id:b.id,x:b.x,y:b.y,w:b.w,h:b.h,label:''},'smallPrimary',null,t);coin(ctx,C,b.x+26,b.y+b.h/2,13);
 text(ctx,'SHOP',b.x+46,b.y+b.h/2+1,C.indigo,900,19,'left');
-text(ctx,String(Math.floor(num(save&&save.coins,0))),b.x+b.w-12,b.y+b.h/2,'rgba(29,53,87,0.7)',900,14,'right',42);}function difficultyBtns(ctx, C, state, save, btns) { var sel = diffOf(state, save); var defs = [
-    { id: 'diffChill', key: 'chill', sub: 'relaxed' }, { id: 'diffBaraat', key: 'baraat', sub: 'classic' },
-    { id: 'diffDhamaka', key: 'dhamaka', sub: 'fast + spicy' }
-  ]; text(ctx, 'DIFFICULTY', 54, 684, 'rgba(255,243,214,0.9)', 900, 13, 'left'); defs.forEach(function (d) {
-    var b = findBtn(btns, d.id); if (!b) return; var on = sel === d.key;
-    var dps = pressScale(b, uiNow); ctx.save();
-    if (dps < 1) { ctx.translate(b.x + b.w / 2, b.y + b.h / 2); ctx.scale(dps, dps);
-      ctx.translate(-b.x - b.w / 2, -b.y - b.h / 2); }
-    ctx.save(); ctx.globalAlpha = 0.35;
-    rr(ctx, b.x, b.y + 5, b.w, b.h, 18); ctx.fillStyle = INK; ctx.fill(); ctx.restore();
-    rr(ctx, b.x, b.y, b.w, b.h, 18); ctx.fillStyle = on ? C.marigold : 'rgba(29,53,87,0.88)'; ctx.fill();
-    ctx.lineWidth = on ? 4 : 2.5; ctx.strokeStyle = on ? C.cream : 'rgba(255,243,214,0.6)'; ctx.stroke(); if (on) {
-      ctx.save(); ctx.globalAlpha = 0.32;
-      rr(ctx, b.x + 7, b.y + 5, b.w - 14, 18, 9); ctx.fillStyle = '#FFF'; ctx.fill(); ctx.restore();
-      circle(ctx, b.x + b.w - 16, b.y + 16, 10, C.teal); ctx.beginPath();
-      ctx.moveTo(b.x + b.w - 21, b.y + 16); ctx.lineTo(b.x + b.w - 17.5, b.y + 20); ctx.lineTo(b.x + b.w - 11, b.y + 11);
-      ctx.strokeStyle = C.cream; ctx.lineWidth = 3; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.stroke(); }
-    text(ctx, b.label, b.x + b.w / 2, b.y + 19, on ? C.indigo : C.cream, 900, 19, 'center', b.w - 16);
-    text(ctx, d.sub, b.x + b.w / 2, b.y + 37, on ? 'rgba(29,53,87,0.75)' : 'rgba(255,243,214,0.7)',
-      700, 13.5, 'center', b.w - 16); ctx.restore(); }); }
+text(ctx,String(Math.floor(num(save&&save.coins,0))),b.x+b.w-12,b.y+b.h/2,'rgba(29,53,87,0.7)',900,14,'right',42);}// One tappable segmented pill: shows all three difficulties, selected
+// highlighted, tap cycles Chill -> Baraat -> DHAMAKA (main dispatches
+// 'difficulty'; persisted via save.difficulty as before).
+function difficultyPill(ctx, C, state, save, btns, t) {
+  var b = findBtn(btns, 'difficulty'); if (!b) return;
+  var sel = diffOf(state, save);
+  var defs = [['chill', 'CHILL'], ['baraat', 'BARAAT'], ['dhamaka', 'DHAMAKA']];
+  var ps = pressScale(b, uiNow); ctx.save();
+  if (ps < 1) { ctx.translate(b.x + b.w / 2, b.y + b.h / 2); ctx.scale(ps, ps);
+    ctx.translate(-b.x - b.w / 2, -b.y - b.h / 2); }
+  ctx.save(); ctx.globalAlpha = 0.35;
+  rr(ctx, b.x, b.y + 5, b.w, b.h, b.h / 2); ctx.fillStyle = INK; ctx.fill(); ctx.restore();
+  pill(ctx, C, b.x, b.y, b.w, b.h, 'rgba(29,53,87,0.88)', 'rgba(255,243,214,0.65)');
+  defs.forEach(function (d, i) { var sw = b.w / 3, cx = b.x + sw * i + sw / 2, on = sel === d[0];
+    if (on) pill(ctx, C, b.x + sw * i + 5, b.y + 5, sw - 10, b.h - 10, C.marigold, C.cream);
+    text(ctx, d[1], cx, b.y + b.h / 2 + 1, on ? C.indigo : 'rgba(255,243,214,0.78)',
+      900, 15.5, 'center', sw - 14); });
+  circle(ctx, b.x + b.w - 2, b.y + 2, 12, C.teal);
+  ctx.beginPath(); ctx.arc(b.x + b.w - 2, b.y + 2, 6.5, -0.4, Math.PI * 1.35);
+  ctx.strokeStyle = C.cream; ctx.lineWidth = 2.6; ctx.lineCap = 'round'; ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(b.x + b.w + 6, b.y - 3); ctx.lineTo(b.x + b.w + 1, b.y + 3);
+  ctx.lineTo(b.x + b.w - 5, b.y - 1); ctx.closePath(); ctx.fillStyle = C.cream; ctx.fill();
+  ctx.restore(); }
 function pausedScr(ctx, C, state, save, t, btns) { dim(ctx, 0.58); panel(ctx, C, 60, 168, 420, 540);
   text(ctx, 'PAUSED', W / 2, 226, C.indigo, 900, 46); var street = streetOf(state); var diff = diffOf(state, save);
   text(ctx, 'Street ' + street + ' • ' + STREET_NAMES[(street - 1) % STREET_NAMES.length] +
@@ -1717,7 +1749,8 @@ function howToScr(ctx, C, t, btns, reduced) { dim(ctx, 0.62); panel(ctx, C, 44, 
   text(ctx, 'Longer line + combo = bigger tiers… DHAMAKA awaits!', W / 2, 734, C.teal, 800, 17.5, 'center', 400);
   coin(ctx, C, 118, 764, 11);
   text(ctx, 'Earn coins, spend them in the Baraat Bazaar shop.', W / 2 + 14, 765, C.indigo, 800, 16.5, 'center', 380);
-  button(ctx, C, findBtn(btns, 'closeHowto'), 'primary', null); }
+  button(ctx, C, findBtn(btns, 'closeHowto'), 'primary', null);
+  text(ctx, 'Privacy: no data collected — progress stays on this device.', W / 2, 880, SLATE, 700, 12.5, 'center', 420); }
 function speedLines(ctx, C, player, t, reduced) { if (reduced) return; var speed = num(player && player.speed, 0);
   var intensity = clamp((speed - 330) / 160, 0, 1); if (intensity <= 0) return; ctx.save();
   ctx.globalAlpha = 0.16 + intensity * 0.3; ctx.strokeStyle = C.cream; ctx.lineCap = 'round';

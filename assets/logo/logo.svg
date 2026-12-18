@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-label="Baraat Run logo">
+  <title>Baraat Run — Dhol Dhamaka</title>
+  <!-- Lockup matching assets/logo/logo.png (generate_assets.py).
+       Wordmark is live <text>: renders in a heavy sans (font-family
+       sans-serif, weight 900); outline it before print use. -->
+  <defs>
+    <g id="flower">
+      <circle cx="0" cy="-13" r="11"/><circle cx="11" cy="-7" r="11"/>
+      <circle cx="11" cy="7" r="11"/><circle cx="0" cy="13" r="11"/>
+      <circle cx="-11" cy="7" r="11"/><circle cx="-11" cy="-7" r="11"/>
+    </g>
+    <!-- dancer: origin at feet, ~190 tall, body in currentColor -->
+    <g id="dancer">
+      <ellipse cx="0" cy="4" rx="42" ry="9" fill="#0B1526" opacity="0.35"/>
+      <path d="M-12 -58 L-22 -4 M12 -58 L26 -14" stroke="#1D3557" stroke-width="15" stroke-linecap="round"/>
+      <path d="M-30 -126 L-68 -182 M30 -126 L68 -182" stroke="currentColor" stroke-width="16" stroke-linecap="round"/>
+      <circle cx="-70" cy="-186" r="9" fill="#A9713F"/><circle cx="70" cy="-186" r="9" fill="#A9713F"/>
+      <polygon points="-34,-138 34,-138 44,-50 -44,-50" fill="currentColor"/>
+      <polygon points="-34,-138 -6,-138 -10,-54 -40,-54" fill="#0E7C7B"/>
+      <polygon points="34,-138 6,-138 10,-54 40,-54" fill="#0E7C7B"/>
+      <path d="M-30 -134 L34 -64" stroke="#EF476F" stroke-width="11" opacity="0.85"/>
+      <circle cx="0" cy="-166" r="28" fill="#A9713F"/>
+      <ellipse cx="0" cy="-190" rx="31" ry="19" fill="#FFB627"/>
+      <ellipse cx="-8" cy="-197" rx="19" ry="11" fill="#FFC94D"/>
+      <polygon points="0,-200 7,-188 0,-178 -7,-188" fill="#2EC4B6"/>
+      <circle cx="-10" cy="-168" r="3.4" fill="#0B1526"/><circle cx="10" cy="-168" r="3.4" fill="#0B1526"/>
+      <path d="M-11 -158 Q0 -148 11 -158" fill="none" stroke="#0B1526" stroke-width="3.4" stroke-linecap="round"/>
+    </g>
+    <g id="dhol">
+      <rect x="-146" y="-73" width="292" height="146" rx="73" fill="#9A5B23"/>
+      <path d="M-92 -62 L-69 62 L-46 -62 L-23 62 L0 -62 L23 62 L46 -62 L69 62 L92 -62"
+            fill="none" stroke="#FFB627" stroke-width="12" stroke-linejoin="round" stroke-linecap="round"/>
+      <ellipse cx="-130" cy="0" rx="34" ry="68" fill="#FFF3D6"/>
+      <ellipse cx="130" cy="0" rx="34" ry="68" fill="#FFF3D6"/>
+      <ellipse cx="-130" cy="0" rx="15" ry="36" fill="#C9184A"/>
+      <ellipse cx="130" cy="0" rx="15" ry="36" fill="#C9184A"/>
+      <polygon points="0,-27 18,0 0,27 -18,0" fill="#FFB627"/>
+      <circle cx="0" cy="0" r="6" fill="#C9184A"/>
+    </g>
+  </defs>
+
+  <rect width="1024" height="1024" fill="#1D3557"/>
+
+  <!-- garland across the top -->
+  <path d="M140 58 Q512 150 884 58" fill="none" stroke="#0E7C7B" stroke-width="9" stroke-linecap="round"/>
+  <g>
+    <use href="#flower" transform="translate(170 68)" fill="#FFB627"/><circle cx="170" cy="68" r="8" fill="#E63946"/>
+    <use href="#flower" transform="translate(280 92)" fill="#FFF3D6"/><circle cx="280" cy="92" r="8" fill="#FFB627"/>
+    <use href="#flower" transform="translate(396 104)" fill="#FFB627"/><circle cx="396" cy="104" r="8" fill="#C9184A"/>
+    <use href="#flower" transform="translate(512 108)" fill="#EF476F"/><circle cx="512" cy="108" r="9" fill="#FFB627"/>
+    <use href="#flower" transform="translate(628 104)" fill="#FFB627"/><circle cx="628" cy="104" r="8" fill="#C9184A"/>
+    <use href="#flower" transform="translate(744 92)" fill="#FFF3D6"/><circle cx="744" cy="92" r="8" fill="#FFB627"/>
+    <use href="#flower" transform="translate(854 68)" fill="#FFB627"/><circle cx="854" cy="68" r="8" fill="#E63946"/>
+  </g>
+
+  <!-- hero: dancer body + big dhol + raised sticks -->
+  <use href="#dancer" transform="translate(512 545) scale(1.9)" color="#FFF3D6"/>
+  <use href="#dhol" transform="translate(512 402)"/>
+  <g stroke="#FFF3D6" stroke-width="13" stroke-linecap="round">
+    <line x1="378" y1="196" x2="448" y2="318"/>
+    <line x1="646" y1="196" x2="576" y2="318"/>
+  </g>
+  <circle cx="372" cy="188" r="17" fill="#FFB627"/>
+  <circle cx="652" cy="188" r="17" fill="#FFB627"/>
+
+  <!-- conga arc -->
+  <use href="#dancer" transform="translate(185 612) scale(0.88)" color="#EF476F"/>
+  <use href="#dancer" transform="translate(300 590) scale(0.88)" color="#0E7C7B"/>
+  <use href="#dancer" transform="translate(405 612) scale(0.88)" color="#FFB627"/>
+  <use href="#dancer" transform="translate(619 612) scale(-0.88 0.88)" color="#7B2CBF"/>
+  <use href="#dancer" transform="translate(724 590) scale(-0.88 0.88)" color="#4CC9F0"/>
+  <use href="#dancer" transform="translate(839 612) scale(-0.88 0.88)" color="#F2762E"/>
+
+  <!-- wordmark -->
+  <text x="516" y="756" text-anchor="middle" font-family="sans-serif" font-weight="900"
+        font-size="134" fill="#C9184A">BARAAT <tspan fill="#C9184A">RUN</tspan></text>
+  <text x="512" y="748" text-anchor="middle" font-family="sans-serif" font-weight="900"
+        font-size="134" fill="#FFF3D6">BARAAT <tspan fill="#FFB627">RUN</tspan></text>
+  <rect x="352" y="792" width="320" height="68" rx="34" fill="#0E7C7B"/>
+  <text x="512" y="838" text-anchor="middle" font-family="sans-serif" font-weight="800"
+        font-size="40" fill="#FFF3D6">DHOL DHAMAKA</text>
+  <text x="512" y="946" text-anchor="middle" font-family="sans-serif" font-weight="700"
+        font-size="42" fill="#BFE7F7">Lead the wedding party home!</text>
+</svg>
